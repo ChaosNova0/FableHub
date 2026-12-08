@@ -18,7 +18,7 @@ ns.Events = E
 local WEEK = 7 * 86400
 E.STATUS = { A = "Accepted", L = "Late", T = "Tentative", D = "Declined" }
 E.STATUS_ORDER = { A = 1, L = 2, T = 3, D = 4 }
-E.RAIDS = { "Barrow Deeps", "Hyjal Summit", "Other" }
+E.RAIDS = { "Barrow Deeps", "Hyjal Summit", "Onyxia's Lair", "Other" } -- (Forever's raids at 9 Dec 2026)
 
 ------------------------------------------------------------------------
 -- Storage

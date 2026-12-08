@@ -2,7 +2,7 @@
 
 **Guild management for WoW: Forever, built for the guild *Fable OCE*.**
 
-![Version](https://img.shields.io/badge/version-0.31.2-c9a26b) ![Client](https://img.shields.io/badge/client-WoW%3A%20Forever-555) ![Status](https://img.shields.io/badge/status-launch%20build-green) ![License](https://img.shields.io/badge/license-MIT-blue)
+![Version](https://img.shields.io/badge/version-0.32.0-c9a26b) ![Client](https://img.shields.io/badge/client-WoW%3A%20Forever-555) ![Status](https://img.shields.io/badge/status-launch%20build-green) ![License](https://img.shields.io/badge/license-MIT-blue)
 
 FableHub puts the guild's organisation in one in-game window: who's who, who can craft what, raid nights and sign-ups, raid groups, ready checks, loot priorities and the guild bank. Everything travels between guildmates over the game's hidden addon channel. There's no website, bot or account, and nothing leaves the game.
 
@@ -37,9 +37,10 @@ The page FableHub opens on.
 ### Loot
 - Imports **That's My BIS** prio lists and wishlists. Officers can add, reorder or remove entries, and their changes survive re-imports.
 - Prio, wishlist and "already has it" in every item tooltip (can be turned off).
-- An **award window** for the master looter: start a **roll** (`/roll 100` main spec, `/roll 99` off spec) with a countdown, see the rolls next to prio lists, attendance and recent loot, and award the item. **Give** hands it over through master loot (after a second click), then records and announces it once it has really left the loot window; a plain **Award** records and announces it straight away (for an item you trade). Pugs can roll and be given loot too; only guild members' awards go into loot history.
+- An **award window** for the master looter: start a **roll** (`/roll 100` main spec, `/roll 99` off spec) with a countdown, see the rolls next to prio lists, attendance and recent loot, and award the item. **Give** hands it over through master loot (after a second click), then records and announces it once it has really left the loot window; a plain **Award** records and announces it straight away (for an item you trade). Pugs can roll and be given loot too; only guild members' awards go into loot history. Drag its bottom-right corner to resize it.
+- **Export loot history to That's My BIS**: officers copy new loot from Loot history and paste it into That's My BIS's loot import, so received items are marked there too.
 - **Pug raids:** loot history only keeps loot from a guild group, where at least half the raid or party are guild members (exactly half counts). In a pug group awards are still announced but not recorded, and loot isn't recorded automatically either. Whether it's a pug group is decided when the award window opens in a group, and stays that way while it's open (people leaving don't change it). Awarding from Loot history after the raid (outside a group) and adding an entry by hand still record.
-- A **roll popup** for everyone in the raid with FableHub: the item, a countdown, your prio or wishlist spot (or that you already have it), and **Main spec** / **Off spec** / **Pass** buttons. Settings > Loot turns it off; `/fhub testroll` shows a sample to drag into place. Using another loot addon such as Gargul? Turn the award window off in Settings > Officers; loot history is still recorded in guild raids.
+- A **roll popup** for everyone in the raid with FableHub: the item, a countdown, your prio or wishlist spot (or that you already have it), and **Main spec** / **Off spec** / **Pass** buttons. Once you've picked, it shows everyone's rolls as they come in (with their prio place) until the roll ends. Settings > Loot turns it off; `/fhub testroll` shows a sample to drag into place. Using another loot addon such as Gargul? Turn the award window off in Settings > Officers; loot history is still recorded in guild raids.
 - An automatic **loot history**: epic loot that guild members receive in a guild raid. Loot is only recorded automatically in a raid inside a raid instance, never in a party (awards from the award window work in a party too).
 
 ### Guild Bank
@@ -82,7 +83,7 @@ FableHub is useful once a few guildmates have it, and more so once an officer do
 | `/fhub status` | What FableHub knows and who uses it |
 | `/fhub minimap` | Show or hide the minimap button |
 | `/fhub opacity 50-100` | Window opacity (default 85) |
-| `/fhub resetwindow` | Put the window back in the middle at its default size |
+| `/fhub resetwindow` | Put the window (and the award window and roll popup) back at their default size and spot |
 | `/fhub bug` | A report to copy into Discord when something's wrong (version, client, name matching, traffic, recent errors) |
 | `/fhub ping Name` | Test which spelling of a guildmate's name FableHub can whisper |
 | `/fhub reset` | Clear stored guild data |

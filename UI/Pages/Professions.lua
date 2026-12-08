@@ -136,7 +136,7 @@ ns.RegisterPanel("professions", "Recipes", nil, function(panel)
   local filterText = ""
   local cdMode, readyOnly = false, false -- "Cooldown crafts" view, and only who's ready
   local filt, statAll = { slot = {}, armor = {}, stat = {} }, true
-  local cdExpanded = { transmute = true }
+  local cdExpanded = { tgreater = true, telem = true }
   local lastProfs = {}
 
   -- left: profession picker

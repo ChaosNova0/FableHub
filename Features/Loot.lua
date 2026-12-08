@@ -7,6 +7,8 @@
 --             notes = { [itemID] = text }, tiers = { [itemID] = tier } }
 -- g.loot  = { [entryId] = { id, item, to, at, ts, by, inst, note, prio, deleted } }
 -- g.seen  = { [itemID] = instance name }   items seen dropping in raids
+-- g.tmbExported = { [entryId] = true }    loot history entries this computer has
+--             already exported to That's My BIS (never sent; see L.TMBExport)
 --
 -- Pug raids (L.IsGuildGroup): loot history only keeps loot from guild groups,
 -- where at least half the group (raid or party) are guild members by an exact
@@ -582,6 +584,8 @@ L.DecodeEntry = DecodeEntry -- for the officer change log
 ns.CommHandlers.L = function(sender, payload)
   local e = DecodeEntry(payload)
   if not e or not ns.OfficerSent(sender, e.by, "loot") or not ns.TimeOK(e.ts) then return end
+  -- (when it was received: a real date, not ahead of the clock)
+  if type(e.at) ~= "number" or e.at <= 0 or not ns.TimeOK(e.at) then return end
   local g = G()
   if not g then return end
   local cur = g.loot[e.id]
@@ -597,6 +601,116 @@ ns.CommHandlers.L = function(sender, payload)
   g.loot[e.id] = e
   if e.inst then g.seen[e.item] = g.seen[e.item] or e.inst end
   ns.Fire("LOOT_CHANGED")
+end
+
+------------------------------------------------------------------------
+-- Export to That's My BIS (Loot history > Export, for ranks that can edit loot)
+------------------------------------------------------------------------
+-- Text to paste into That's My BIS under Loot > Assign Loot > Import Loot From
+-- CSV, with the same columns Gargul writes:
+--   dateTime,character,itemID,offspec,id
+--   2026-12-04,Sniffin,19019,0,ivv-1a2b3c-Sniffin
+-- * dateTime: the day it was received (this computer's clock).
+-- * character: the spelling from the last That's My BIS import when the member
+--   is on it (That's My BIS ignores capitals), else their full name.
+-- * offspec: always 0, since FableHub doesn't record off spec. Tick OS in
+--   That's My BIS for the few that need it.
+-- * id: the entry's own id. That's My BIS refuses an id it has already
+--   imported, so pasting the same text twice is safe.
+-- That's My BIS reads at most 150 lines per paste, so a longer export comes in
+-- parts, each with its own header line. Nothing here is sent to anyone.
+-- Entries and names may have come from other players, so anything that could
+-- break a CSV line (commas, quotes, line breaks, "|") is stripped.
+L.TMB_EXPORT_ROWS = 150
+L.TMB_EXPORT_HEADER = "dateTime,character,itemID,offspec,id"
+-- items That's My BIS lists under another ID (the quest heads)
+L.TMB_ITEM_SWAPS = {
+  [18423] = 18422, -- Head of Onyxia
+  [19003] = 19002, -- Head of Nefarian
+}
+
+-- (also no leading = + - @, which a spreadsheet would run as a formula)
+local function CsvSafe(s) return (tostring(s or ""):gsub("[%c,\"|]", ""):gsub("^[=+%-@]+", "")) end
+
+-- [guild key] = the name to write for them
+local function TMBNames()
+  local names = {}
+  local g = G()
+  if not (g and type(g.tmb) == "table" and type(g.tmb.items) == "table") then return names end
+  -- a That's My BIS name that's only a first name counts only when one member
+  -- has that first name (two "Sniffin"s: each gets their full name instead)
+  local firsts = {}
+  for key in pairs(ns.roster) do
+    local first = ns.ShortName(key):lower():match("^(%S+)")
+    if first then firsts[first] = (firsts[first] or 0) + 1 end
+  end
+  for _, list in pairs(g.tmb.items) do
+    for _, r in ipairs(list) do
+      local key = type(r.c) == "string" and L.KeyForName(r.c)
+      -- (only their exact full name, or just a first name no other member
+      -- shares: never someone else's surname, such as an old character's)
+      if key and r.c ~= ns.ShortName(key):lower()
+         and (r.c:find(" ", 1, true) or (firsts[r.c] or 0) > 1) then key = nil end
+      if key then
+        local full = ns.ShortName(key)
+        if r.c == full:lower() then
+          names[key] = full -- their full name: keep the roster's capitals
+        elseif not names[key] then
+          names[key] = (r.c:gsub("(%S)(%S*)", function(a, b) return a:upper() .. b end))
+        end
+      end
+    end
+  end
+  return names
+end
+
+-- The entries to export, oldest first. which = "new" (not exported from this
+-- computer yet), or a number of days back (0: everything).
+function L.TMBExportEntries(which)
+  local out = {}
+  local g = G()
+  if not g then return out end
+  local done = g.tmbExported or {}
+  local cutoff = type(which) == "number" and which > 0 and ns.Now() - which * 86400 or nil
+  for _, e in ipairs(L.Entries()) do
+    if type(e.item) == "number" and type(e.at) == "number" and e.at > 0 and e.at <= ns.Now() + 300
+       and type(e.to) == "string" and e.to ~= "" and e.id
+       and (which ~= "new" or not done[e.id]) and (not cutoff or e.at >= cutoff) then
+      out[#out + 1] = e
+    end
+  end
+  table.sort(out, function(a, b)
+    if a.at ~= b.at then return a.at < b.at end
+    return tostring(a.id) < tostring(b.id)
+  end)
+  return out
+end
+
+-- The export text, as a list of parts of at most TMB_EXPORT_ROWS entries each.
+function L.TMBExport(entries)
+  local names = TMBNames()
+  local parts, lines = {}, nil
+  for i, e in ipairs(entries) do
+    if (i - 1) % L.TMB_EXPORT_ROWS == 0 then
+      lines = { L.TMB_EXPORT_HEADER }
+      parts[#parts + 1] = lines
+    end
+    lines[#lines + 1] = ("%s,%s,%d,0,%s"):format(date("%Y-%m-%d", e.at), CsvSafe(names[e.to] or ns.ShortName(e.to)),
+      L.TMB_ITEM_SWAPS[e.item] or e.item, CsvSafe(e.id))
+  end
+  local texts = {}
+  for i, l in ipairs(parts) do texts[i] = table.concat(l, "\n") end
+  return texts
+end
+
+-- Remember these entries as exported (so "new since my last export" skips
+-- them), and forget ids whose entry has gone from loot history.
+function L.MarkTMBExported(entries)
+  local g = G()
+  if not g then return end
+  g.tmbExported = g.tmbExported or {}
+  for _, e in ipairs(entries) do g.tmbExported[e.id] = true end
+  for id in pairs(g.tmbExported) do if not g.loot[id] then g.tmbExported[id] = nil end end
 end
 
 ------------------------------------------------------------------------

@@ -1,8 +1,10 @@
 -- Buffs: what each class can bring to a raid.
 --
--- Based on original (Vanilla) WoW. Forever's class tuning isn't final, so
--- this file is meant to be edited: add, remove or retune entries here and
--- the raid builder picks the changes up automatically.
+-- Started from original (Vanilla) WoW and checked against Wowhead's Forever
+-- database in December 2026 (which abilities exist, and which are talents).
+-- Forever's class tuning keeps changing, so this file is meant to be edited:
+-- add, remove or retune entries here and the raid builder picks the changes
+-- up automatically.
 --
 -- Fields
 --   id       short unique id (sent over the network, keep it short and stable)
@@ -17,6 +19,7 @@
 --   base     true if every member of the class has it by max level (assumed for
 --            players who don't run FableHub); false/nil = needs a talent
 --   icon     texture
+-- An id that's dropped is simply ignored when an older FableHub sends it.
 
 local _, ns = ...
 
@@ -27,7 +30,7 @@ ns.BUFFS = {
   { id = "fort", name = "Power Word: Fortitude", cat = "raid", classes = { PRIEST = true },
     detect = { "Power Word: Fortitude", "Prayer of Fortitude" }, base = true, icon = I .. "Spell_Holy_WordFortitude" },
   { id = "spirit", name = "Divine Spirit", cat = "raid", classes = { PRIEST = true },
-    detect = { "Divine Spirit", "Prayer of Spirit" }, ids = { 14752 }, icon = I .. "Spell_Holy_DivineSpirit" },
+    detect = { "Divine Spirit", "Prayer of Spirit" }, ids = { 14752 }, base = true, icon = I .. "Spell_Holy_DivineSpirit" },
   { id = "shprot", name = "Shadow Protection", cat = "raid", classes = { PRIEST = true },
     detect = { "Shadow Protection", "Prayer of Shadow Protection" }, base = true, icon = I .. "Spell_Shadow_AntiShadow" },
   { id = "motw", name = "Mark of the Wild", cat = "raid", classes = { DRUID = true },
@@ -41,13 +44,8 @@ ns.BUFFS = {
   { id = "wisdom", name = "Blessing of Wisdom", cat = "raid", classes = { PALADIN = true },
     detect = { "Blessing of Wisdom", "Greater Blessing of Wisdom" }, base = true, icon = I .. "Spell_Holy_SealOfWisdom" },
   { id = "kings", name = "Blessing of Kings", cat = "raid", classes = { PALADIN = true },
-    detect = { "Blessing of Kings", "Greater Blessing of Kings" }, ids = { 20217 }, icon = I .. "Spell_Magic_MageArmor" },
-  { id = "salv", name = "Blessing of Salvation", cat = "raid", classes = { PALADIN = true },
-    detect = { "Blessing of Salvation", "Greater Blessing of Salvation" }, base = true, icon = I .. "Spell_Holy_SealOfSalvation" },
-  { id = "light", name = "Blessing of Light", cat = "raid", classes = { PALADIN = true },
-    detect = { "Blessing of Light", "Greater Blessing of Light" }, base = true, icon = I .. "Spell_Holy_PrayerOfHealing02" },
-  { id = "sanct", name = "Blessing of Sanctuary", cat = "raid", classes = { PALADIN = true },
-    detect = { "Blessing of Sanctuary", "Greater Blessing of Sanctuary" }, ids = { 20911 }, icon = I .. "Spell_Nature_LightningShield" },
+    detect = { "Blessing of Kings", "Greater Blessing of Kings" }, ids = { 20217 }, base = true, icon = I .. "Spell_Magic_MageArmor" },
+  -- (Blessings of Salvation, Light and Sanctuary aren't player abilities on Forever)
 
   -- Party-only buffs ----------------------------------------------------
   { id = "bshout", name = "Battle Shout", cat = "party", classes = { WARRIOR = true },
@@ -76,8 +74,7 @@ ns.BUFFS = {
     detect = { "Healing Stream Totem" }, base = true, icon = I .. "INV_Spear_04" },
   { id = "mtide", name = "Mana Tide Totem", cat = "party", classes = { SHAMAN = true },
     detect = { "Mana Tide Totem" }, ids = { 16190 }, icon = I .. "Spell_Frost_SummonWaterElemental" },
-  { id = "tranq", name = "Tranquil Air Totem", cat = "party", classes = { SHAMAN = true },
-    detect = { "Tranquil Air Totem" }, base = true, icon = I .. "Spell_Nature_Brilliance" },
+  -- (no Tranquil Air Totem on Forever)
   { id = "skin", name = "Stoneskin Totem", cat = "party", classes = { SHAMAN = true },
     detect = { "Stoneskin Totem" }, base = true, icon = I .. "Spell_Nature_StoneSkinTotem" },
   { id = "tremor", name = "Tremor Totem", cat = "party", classes = { SHAMAN = true },
@@ -112,8 +109,9 @@ ns.BUFFS = {
     detect = { "Curse of Recklessness" }, base = true, icon = I .. "Spell_Shadow_UnholyStrength" },
   { id = "coe", name = "Curse of the Elements", cat = "debuff", classes = { WARLOCK = true },
     detect = { "Curse of the Elements" }, base = true, icon = I .. "Spell_Shadow_ChillTouch" },
-  { id = "cos", name = "Curse of Shadow", cat = "debuff", classes = { WARLOCK = true },
-    detect = { "Curse of Shadow" }, base = true, icon = I .. "Spell_Shadow_CurseOfAchimonde" },
+  -- (no Curse of Shadow on Forever: Curse of the Elements covers every magic school)
+  { id = "hmark", name = "Hunter's Mark", cat = "debuff", classes = { HUNTER = true },
+    detect = { "Hunter's Mark" }, base = true, icon = I .. "Ability_Hunter_SniperShot" },
   { id = "weaving", name = "Shadow Weaving", cat = "debuff", classes = { PRIEST = true },
     detect = { "Shadow Weaving" }, ids = { 15257, 15331, 15332, 15333, 15334 }, icon = I .. "Spell_Shadow_BlackPlague" },
   { id = "scorch", name = "Improved Scorch", cat = "debuff", classes = { MAGE = true },

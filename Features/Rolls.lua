@@ -27,9 +27,19 @@
 --   o  "1^S^<rid>^<itemID>^<ms>^<os>^<endsAt>"   a roll started (endsAt: ns.Now() time)
 --      "1^E^<rid>"                               it ended early
 --      "1^X^<rid>"                               it was cancelled
---   (a roll that runs its whole length costs one message: popups close themselves)
+--   (a roll that runs its whole length costs one message: popups end themselves)
 -- R.incoming = { from (guild key), rid, item, ms, os, endsAt, localEnds, own } the one
---   popup showing (own: we started the roll ourselves; shown without a message)
+--   popup showing (own: we started the roll ourselves; shown without a message),
+--   plus what the popup has seen since it opened:
+--   rolls = { [id] = { roll, low, high, tier, at, again, name, key } }, n
+--     everyone's first roll, read from the game's roll messages by the same
+--     rules as R.current (exact group member, first roll only, MAX_ROLLS), so
+--     the list matches what the officer counts. Nothing is sent for it.
+--   choice = "ms" | "os" | "pass" | "other": locked in by a button or our own
+--     /roll (the buttons give way to the list); mine = our own roll entry;
+--   endedAt = GetTime() the roll ended (its time ran out, or the officer
+--     stopped it): no more rolls counted, and the popup shows the result for
+--     POPUP_LINGER seconds, fading out, then closes. A cancelled roll closes at once.
 -- R.dismissed["<from>#<rid>"] = true  popups already rolled on, passed or closed
 -- A popup only opens for a start that:
 --   came from someone in our group right now, by the exact name the game gave
@@ -39,7 +49,7 @@
 --   is within 10 starts a minute (2 s apart) from that sender, and wasn't dismissed.
 -- The item's name comes from our own game, never the message. The buttons do a
 -- real /roll, so rolls are still only counted from the game's roll message.
--- Nothing is ever sent back: Pass only closes the popup.
+-- Nothing is ever sent back: Pass only locks in "You passed" on our own screen.
 --
 -- Rules:
 -- - Nothing else is sent over the addon channel and nothing is saved: rolls live
@@ -66,6 +76,7 @@ R.DEFAULT_LENGTH = 20
 R.MAX_ROLLS = 80                -- more than a 40-player raid can make; caps a flood
 R.START_COOLDOWN = 3            -- seconds between starting rolls
 R.MAX_TIE_NAMES = 5             -- the closing message names this many tied players
+R.POPUP_LINGER = 5              -- seconds a finished roll's popup stays (fading at the end)
 R.last = {}
 
 local gen = 0                   -- bumps on every start/stop/cancel so old timers do nothing
@@ -360,14 +371,43 @@ function R.OnRoll(msg)
   return true
 end
 
+-- The popup's own list (R.incoming.rolls): the same rules as R.OnRoll, while
+-- the popup's roll is running. Our own roll (typed, or from a button) locks in
+-- our choice. Returns true when the roll was counted.
+function R.OnPopupRoll(msg)
+  local inc = R.incoming
+  -- (not after its time, even in the half second before it's marked ended: the
+  -- officer stops counting then too; the sample popup only lists sample rolls)
+  if not inc or inc.endedAt or inc.test or GetTime() > inc.localEnds then return false end
+  local who, roll, low, high = R.ParseRoll(msg)
+  if not who or roll < low or roll > high then return false end
+  local m = R.Lookup(who)
+  if not m then return false end
+  inc.rolls, inc.n = inc.rolls or {}, inc.n or 0
+  local r = inc.rolls[m.id]
+  if r then
+    r.again = (r.again or 0) + 1
+    if r.again <= 3 then ns.Fire("ROLL_POPUP_ROLLS") end
+    return false
+  end
+  if inc.n >= R.MAX_ROLLS then return false end
+  r = { roll = roll, low = low, high = high, tier = R.TierOf(low, high), at = GetTime(), name = m.name, key = m.key }
+  inc.rolls[m.id] = r
+  inc.n = inc.n + 1
+  if m.unit == "player" or (m.key ~= nil and m.key == ns.MyKey())
+     or (m.unit and UnitIsUnit and UnitIsUnit(m.unit, "player")) then
+    inc.mine = r
+    if not inc.choice or inc.choice == "pass" then
+      inc.choice = r.tier == R.TIER_MS and "ms" or r.tier == R.TIER_OS and "os" or "other"
+    end
+  end
+  ns.Fire("ROLL_POPUP_ROLLS")
+  return true
+end
+
 ns.RegisterEvent("CHAT_MSG_SYSTEM", function(msg)
   R.OnRoll(msg)
-  -- our own /roll (typed, or from the popup) closes the popup
-  if R.incoming then
-    local who = R.ParseRoll(msg)
-    local m = who and R.Lookup(who)
-    if m and (m.unit == "player" or (m.key ~= nil and m.key == ns.MyKey())) then R.ClosePopup() end
-  end
+  R.OnPopupRoll(msg)
 end)
 
 ------------------------------------------------------------------------
@@ -443,7 +483,7 @@ function R.Stop(replaced)
     ns.SendGroup("o", "1^E^" .. cur.rid, 10)
   end
   local inc = R.incoming
-  if inc and inc.own and inc.rid == cur.rid then R.ClosePopup() end
+  if inc and inc.own and inc.rid == cur.rid then R.EndPopup(inc) end
   local list = Winners(cur)
   local top = list[1]
   local link = ItemLink(cur.item)
@@ -505,13 +545,20 @@ local startsFrom = {}  -- [sender key] = { GetTime() of their recent starts }
 local START_LIMIT, START_WINDOW, START_GAP = 10, 60, 2
 
 function R.ShowPopup(inc)
+  inc.rolls, inc.n = inc.rolls or {}, inc.n or 0
   R.incoming = inc
-  local my = inc
-  -- closes by itself at the end, whether or not the window is showing
-  C_Timer.After(math.max(0, inc.localEnds - GetTime()) + 0.5, function()
-    if R.incoming == my then R.ClosePopup() end
-  end)
+  -- ends by itself on time, whether or not the window is showing
+  C_Timer.After(math.max(0, inc.localEnds - GetTime()) + 0.5, function() R.EndPopup(inc) end)
   ns.Fire("ROLL_POPUP")
+end
+
+-- The popup's roll is over: no more rolls counted; it shows the result for
+-- POPUP_LINGER seconds (the window fades out), then closes.
+function R.EndPopup(inc)
+  if not inc or R.incoming ~= inc or inc.endedAt then return end
+  inc.endedAt = GetTime()
+  ns.Fire("ROLL_POPUP") -- (redrawn at once)
+  C_Timer.After(R.POPUP_LINGER, function() if R.incoming == inc then R.ClosePopup() end end)
 end
 
 function R.ClosePopup()
@@ -524,15 +571,49 @@ function R.ClosePopup()
   ns.Fire("ROLL_POPUP")
 end
 
--- the popup's buttons: "ms" or "os" does a real /roll with the ranges in our own code
+-- sample rolls for /fhub testroll (enough to show the list scrolling)
+local SAMPLE = { { "Thrall", 1, 96 }, { "Jaina", 1, 88 }, { "Rexxar", 2, 91 }, { "Sylvanas", 1, 88 },
+  { "Cairne", 2, 40 }, { "Vol'jin", 1, 61 }, { "Garrosh", 1, 12 }, { "Baine", 2, 77 }, { "Rokhan", 3, 33 },
+  { "Saurfang", 1, 54 } }
+local function FillSample(inc, kind)
+  local now = GetTime()
+  for i, s in ipairs(SAMPLE) do
+    local high = s[2] == R.TIER_MS and R.MS or s[2] == R.TIER_OS and R.OS or 50
+    inc.rolls["sample" .. i] = { roll = s[3], low = 1, high = high, tier = s[2], at = now + i, name = s[1] }
+  end
+  if kind ~= "pass" then
+    local r = { roll = 73, low = 1, high = kind == "ms" and R.MS or R.OS, tier = kind == "ms" and R.TIER_MS or R.TIER_OS,
+                at = now, name = ns.ShortName(ns.MyKey() or "You"), key = ns.MyKey() }
+    inc.rolls.me, inc.mine = r, r
+  end
+  inc.n = #SAMPLE + 1
+end
+
+-- the popup's buttons: "ms" or "os" does a real /roll with the ranges in our
+-- own code, and locks in the choice (the popup then shows everyone's rolls)
 function R.PopupRoll(kind)
   local inc = R.incoming
-  if not inc then return end
+  if not inc or inc.choice or inc.endedAt then return end
   local high = kind == "ms" and R.MS or R.OS
-  if not (RandomRoll and pcall(RandomRoll, 1, high)) then
+  if inc.test then
+    inc.choice = kind
+    FillSample(inc, kind) -- (a sample: no real /roll)
+  elseif RandomRoll and pcall(RandomRoll, 1, high) then
+    inc.choice = kind
+  else
     ns.Print(("Couldn't roll for you: type /roll %d instead."):format(high))
+    return
   end
-  R.ClosePopup()
+  ns.Fire("ROLL_POPUP") -- (redrawn at once)
+end
+
+-- Pass: locks in "You passed" on our screen only (nothing is sent); the list stays
+function R.PopupPass()
+  local inc = R.incoming
+  if not inc or inc.choice or inc.endedAt then return end
+  inc.choice = "pass"
+  if inc.test then FillSample(inc, "pass") end
+  ns.Fire("ROLL_POPUP") -- (redrawn at once)
 end
 
 -- a sample popup (local only), so people can place it before raid night
@@ -583,7 +664,9 @@ ns.GroupHandlers.o = function(who, payload, channel, raw)
   elseif kind == "E" or kind == "X" then
     local rid = payload:match("^1%^[EX]%^(%w%w?%w?%w?)$")
     local inc = R.incoming
-    if rid and inc and inc.from == who and inc.rid == rid then R.ClosePopup() end
+    if rid and inc and inc.from == who and inc.rid == rid then
+      if kind == "E" then R.EndPopup(inc) else R.ClosePopup() end -- (stopped early: show the result first)
+    end
   end
 end
 

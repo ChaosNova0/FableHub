@@ -60,7 +60,7 @@ local function BuffTooltip(tt, b, providers)
   else
     tt:AddLine("Nobody in this plan brings this.", 0.8, 0.4, 0.4)
   end
-  if b.id == "might" or b.id == "wisdom" or b.id == "kings" or b.id == "salv" or b.id == "light" or b.id == "sanct" then
+  if b.id == "might" or b.id == "wisdom" or b.id == "kings" then
     tt:AddLine(" ")
     tt:AddLine("Each paladin covers one blessing per class.", 0.6, 0.6, 0.6, true)
   end

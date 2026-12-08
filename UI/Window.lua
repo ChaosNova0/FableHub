@@ -1290,6 +1290,7 @@ end
 function ns.ResetWindow()
   FableHubDB.settings.window = nil
   FableHubDB.settings.rollPopupPos = nil -- (the roll popup goes back to its default spot)
+  if ns.Loot and ns.Loot.ResetAwardSize then ns.Loot.ResetAwardSize() end -- (and the award window)
   if main then
     main:ClearAllPoints()
     main:SetPoint("CENTER")

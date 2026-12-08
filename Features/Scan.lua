@@ -62,7 +62,7 @@ local function CollectProfessions()
     end
   end
 
-  -- anything the slots miss (e.g. First Aid if Forever brings it back)
+  -- anything the slots miss (e.g. First Aid, a secondary profession on Forever)
   if C_TradeSkillUI and C_TradeSkillUI.GetAllProfessionTradeSkillLines then
     local lines = SafeCall(C_TradeSkillUI.GetAllProfessionTradeSkillLines) or {}
     for _, skillLine in ipairs(lines) do

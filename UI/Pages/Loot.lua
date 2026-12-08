@@ -1,4 +1,4 @@
--- Loot pages (Priorities, Loot history), That's My BIS import dialog and the award window.
+-- Loot pages (Priorities, Loot history), That's My BIS import and export dialogs and the award window.
 
 local _, ns = ...
 local UI, T, P, L = ns.UI, ns.Theme, ns.Plans, ns.Loot
@@ -84,11 +84,32 @@ end
 
 local function Tag(idx) return award and award.tags and award.tags[idx] end
 
+local AWARD_W, AWARD_H = 720, 400
+local AWARD_MIN_W, AWARD_MIN_H, AWARD_MAX_W, AWARD_MAX_H = 720, 320, 1400, 900
+
+-- /fhub resetwindow: the award window goes back to its default size and spot
+function L.ResetAwardSize()
+  FableHubDB.settings.awardSize = nil
+  if award then
+    award:ClearAllPoints()
+    award:SetPoint("CENTER", 0, 80)
+    award:SetSize(AWARD_W, AWARD_H)
+  end
+end
+
 local function BuildAward()
   award = CreateFrame("Frame", "FableHubAwardFrame", UIParent)
-  award:SetSize(720, 400)
+  -- resizable from the bottom-right corner; the size is kept in
+  -- FableHubDB.settings.awardSize = { w, h } (/fhub resetwindow clears it)
+  local saved = FableHubDB.settings.awardSize
+  local w = type(saved) == "table" and tonumber(saved.w) or AWARD_W
+  local h = type(saved) == "table" and tonumber(saved.h) or AWARD_H
+  award:SetSize(math.max(AWARD_MIN_W, math.min(AWARD_MAX_W, w)), math.max(AWARD_MIN_H, math.min(AWARD_MAX_H, h)))
   award:SetPoint("CENTER", 0, 80)
   award:SetFrameStrata("HIGH")
+  award:SetResizable(true)
+  if award.SetResizeBounds then award:SetResizeBounds(AWARD_MIN_W, AWARD_MIN_H, AWARD_MAX_W, AWARD_MAX_H)
+  elseif award.SetMinResize then award:SetMinResize(AWARD_MIN_W, AWARD_MIN_H) end
   award:SetMovable(true)
   award:EnableMouse(true)
   award:RegisterForDrag("LeftButton")
@@ -148,6 +169,23 @@ local function BuildAward()
   award.btn = T.Button(award, "Award", 170, 24)
   award.btn:SetPoint("BOTTOMRIGHT", -12, 12)
   award.btn:SetScript("OnClick", function() award:Click() end)
+
+  -- resize grip (bottom-right corner, like the main window's)
+  local grip = CreateFrame("Button", nil, award)
+  grip:SetSize(12, 12) -- (in the corner, clear of the Award button)
+  grip:SetPoint("BOTTOMRIGHT", 0, 0)
+  grip:SetFrameLevel(award.btn:GetFrameLevel() + 2)
+  local gt = grip:CreateTexture(nil, "OVERLAY")
+  gt:SetAllPoints()
+  gt:SetTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Up")
+  gt:SetVertexColor(1, 1, 1, 0.35)
+  grip:SetScript("OnEnter", function() local r, g, b = T.Accent(); gt:SetVertexColor(r, g, b, 1) end)
+  grip:SetScript("OnLeave", function() gt:SetVertexColor(1, 1, 1, 0.35) end)
+  grip:SetScript("OnMouseDown", function() award:StartSizing("BOTTOMRIGHT") end)
+  grip:SetScript("OnMouseUp", function()
+    award:StopMovingOrSizing()
+    FableHubDB.settings.awardSize = { w = math.floor(award:GetWidth() + 0.5), h = math.floor(award:GetHeight() + 0.5) }
+  end)
 
   -- guild details per candidate, worked out once per set of drops
   -- (attendance and loot counts don't change while a roll runs)
@@ -1116,6 +1154,132 @@ ns.RegisterPanel("loothistory", "Loot history", nil, function(panel)
     if not id then SetAddStatus(UI.Colorize("Shift-click an item into the first box.", 0.95, 0.45, 0.4)) return end
     L.OpenAward({ id })
   end)
+  local exportBtn = T.Button(addRow, "Export for That's My BIS", 170, 22)
+
+  -- export dialog: text to paste into That's My BIS (L.TMBExport), in parts of
+  -- at most 150 entries. Only shown to ranks that can edit loot.
+  local EXPORT_MODES = {
+    { key = "new", label = "New since my last export" },
+    { key = 7, label = "Last 7 days" },
+    { key = 30, label = "Last 30 days" },
+    { key = 0, label = "Everything" },
+  }
+  local exp = { mode = EXPORT_MODES[1], part = 1, parts = {}, entries = {} }
+  local dlg = CreateFrame("Frame", nil, panel)
+  dlg:SetAllPoints()
+  dlg:SetFrameLevel(panel:GetFrameLevel() + 30)
+  T.Fill(dlg, T.bg)
+  dlg:EnableMouse(true)
+  dlg:Hide()
+  local dTitle = T.Text(dlg, 15, 1)
+  dTitle:SetPoint("TOPLEFT", 0, 0)
+  dTitle:SetText("Export for That's My BIS")
+  local dHelp = T.Text(dlg, 12, 0.6)
+  dHelp:SetPoint("TOPLEFT", 0, -24)
+  dHelp:SetPoint("RIGHT", dlg, "RIGHT", 0, 0)
+  dHelp:SetJustifyH("LEFT")
+  dHelp:SetText("Press Ctrl+C to copy the text below. On thatsmybis.com go to Loot > Assign Loot > Import Loot From CSV, paste it, click Load Data, check it (tick OS for anything off spec), then Submit. Pasting the same entries twice is safe: That's My BIS skips ones it already has.")
+  local modeBtn = T.Button(dlg, "", 200, 22)
+  modeBtn:SetPoint("TOPLEFT", dHelp, "BOTTOMLEFT", 0, -10) -- (below the help, however many lines it wraps to)
+  local dCount = T.Text(dlg, 12, 0.7)
+  dCount:SetPoint("LEFT", modeBtn, "RIGHT", 10, 0)
+  dCount:SetPoint("RIGHT", dlg, "RIGHT", 0, 0)
+  dCount:SetJustifyH("LEFT")
+  local box = CreateFrame("Frame", nil, dlg)
+  box:SetPoint("TOPLEFT", modeBtn, "BOTTOMLEFT", 0, -8)
+  box:SetPoint("BOTTOMRIGHT", 0, 40)
+  T.Fill(box, T.input)
+  T.Border(box, 0.1)
+  local scroll = CreateFrame("ScrollFrame", nil, box)
+  scroll:SetPoint("TOPLEFT", 8, -8)
+  scroll:SetPoint("BOTTOMRIGHT", -8, 8)
+  local edit = CreateFrame("EditBox", nil, scroll)
+  edit:SetMultiLine(true)
+  edit:SetAutoFocus(false)
+  edit:SetMaxLetters(0)
+  T.SetFont(edit, 11)
+  edit:SetTextColor(1, 1, 1, 0.85)
+  edit:SetWidth(600)
+  edit:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+  -- read-only: typing puts the export back
+  edit:SetScript("OnTextChanged", function(self, user)
+    if user then self:SetText(exp.parts[exp.part] or ""); self:HighlightText() end
+  end)
+  scroll:SetScrollChild(edit)
+  scroll:SetScript("OnSizeChanged", function(self, w) edit:SetWidth(math.max(100, (w or 600))) end)
+  scroll:EnableMouseWheel(true)
+  scroll:SetScript("OnMouseWheel", function(self, delta)
+    local max = math.max(0, (edit:GetHeight() or 0) - (self:GetHeight() or 0))
+    self:SetVerticalScroll(math.max(0, math.min(max, (self:GetVerticalScroll() or 0) - delta * 40)))
+  end)
+  box:EnableMouse(true)
+  box:SetScript("OnMouseDown", function() edit:SetFocus(); edit:HighlightText() end)
+  local dStatus = T.Text(dlg, 12, 0.7)
+  dStatus:SetPoint("BOTTOMLEFT", 0, 12)
+  local dClose = T.Button(dlg, "Close", 80, 24)
+  dClose:SetPoint("BOTTOMRIGHT", 0, 6)
+  local dMark = T.Button(dlg, "Mark as exported", 130, 24)
+  dMark:SetPoint("RIGHT", dClose, "LEFT", -6, 0)
+  local dNext = T.Button(dlg, "Next part", 90, 24)
+  dNext:SetPoint("RIGHT", dMark, "LEFT", -6, 0)
+  local dPrev = T.Button(dlg, "Previous", 80, 24)
+  dPrev:SetPoint("RIGHT", dNext, "LEFT", -6, 0)
+  dStatus:SetPoint("RIGHT", dPrev, "LEFT", -8, 0) -- (wraps short of the buttons)
+  dStatus:SetJustifyH("LEFT")
+
+  local function ShowPart()
+    local n = #exp.parts
+    edit:SetText(exp.parts[exp.part] or "")
+    scroll:SetVerticalScroll(0)
+    if n > 0 then edit:SetFocus(); edit:HighlightText() else edit:ClearFocus() end
+    -- (themed buttons don't grey out, so ones that can't do anything hide)
+    dPrev:SetShown(exp.part > 1)
+    dNext:SetShown(exp.part < n)
+    dMark:SetShown(n > 0)
+    dMark:SetText(n > 1 and "Mark this part as exported" or "Mark as exported")
+    dMark:SetWidth(n > 1 and 180 or 130)
+    if n == 0 then
+      dCount:SetText(UI.Dim(exp.mode.key == "new" and "Nothing new since your last export." or "No loot in that time.", 0.6))
+    elseif n == 1 then
+      dCount:SetText(("%d entries"):format(#exp.entries))
+    else
+      dCount:SetText(("%d entries: part %d of %d. Paste and submit each part in turn."):format(#exp.entries, exp.part, n))
+    end
+  end
+  local function Build()
+    exp.entries = L.TMBExportEntries(exp.mode.key)
+    exp.parts = L.TMBExport(exp.entries)
+    exp.part = 1
+    modeBtn:SetText(exp.mode.label)
+    dStatus:SetText("")
+    ShowPart()
+  end
+  modeBtn:SetScript("OnClick", function()
+    local items = {}
+    for _, m in ipairs(EXPORT_MODES) do
+      items[#items + 1] = { text = m.label, onClick = function() exp.mode = m; Build() end }
+    end
+    T.Menu(modeBtn, items, 200)
+  end)
+  dPrev:SetScript("OnClick", function() exp.part = math.max(1, exp.part - 1); ShowPart() end)
+  dNext:SetScript("OnClick", function() exp.part = math.min(#exp.parts, exp.part + 1); ShowPart() end)
+  dMark:SetScript("OnClick", function()
+    -- only the part on show: the others may not be pasted yet
+    local first = (exp.part - 1) * L.TMB_EXPORT_ROWS + 1
+    local shown = {}
+    for i = first, math.min(#exp.entries, first + L.TMB_EXPORT_ROWS - 1) do shown[#shown + 1] = exp.entries[i] end
+    L.MarkTMBExported(shown)
+    if exp.mode.key == "new" then Build() end
+    dStatus:SetText(UI.Colorize(("Marked %d as exported."):format(#shown), 0.4, 0.85, 0.5))
+  end)
+  dClose:SetScript("OnClick", function() edit:ClearFocus(); dlg:Hide() end)
+  panel:HookScript("OnHide", function() edit:ClearFocus(); dlg:Hide() end)
+  exportBtn:SetScript("OnClick", function()
+    if not P.CanEdit("loot") then return end
+    exp.mode = EXPORT_MODES[1]
+    dlg:Show()
+    Build()
+  end)
 
   local list = UI.CreateList(panel, {
     { title = "When", width = 80 },
@@ -1138,6 +1302,7 @@ ns.RegisterPanel("loothistory", "Loot history", nil, function(panel)
   bar:Add(playerBox, { gap = 6, w = 140, visible = Officer })
   bar:Add(addBtn, { gap = 6, visible = Officer })
   bar:Add(awardBtn, { gap = 6, visible = Officer })
+  bar:Add(exportBtn, { gap = 6, visible = Officer })
   bar:Add(addStatus, { gap = 10, visible = function() return Officer() and (addStatus:GetText() or "") ~= "" end })
   bar:Below(list)
 
@@ -1145,6 +1310,7 @@ ns.RegisterPanel("loothistory", "Loot history", nil, function(panel)
     local canEdit = P.CanEdit("loot")
     addRow:SetShown(canEdit)
     addStatus:SetShown(canEdit)
+    if not canEdit and dlg:IsShown() then dlg:Hide() end
     announce:SetShown(canEdit)
     announce:SetChecked(L.settings().lootAnnounce)
 

@@ -6,22 +6,30 @@
 --   item    a tool whose use has a cooldown (owning it counts)
 -- prefix   recipe names starting with this also join the cooldown, in case
 --          Forever adds recipes with new IDs (English clients only)
--- Spell and item IDs below are the classic ones.
+-- Spell and item IDs were checked against Wowhead's Forever database in
+-- December 2026.
 
 local _, ns = ...
 
 ns.COOLDOWNS = {
+  -- Forever splits transmutes in two (Wowhead Forever, December 2026): the
+  -- greater ones (about 2 days) and the elemental ones (23 hours). Iron to
+  -- Gold, Mithril to Truesilver (1 hour) and Elemental Fire (10 minutes) are
+  -- too short to be worth tracking. Whether the transmutes in one group share
+  -- a timer isn't known yet: the first one of a group you know is the one read.
   {
-    id = "transmute", name = "Transmute", skillLine = 171, -- Alchemy
+    id = "tgreater", name = "Transmute: Arcanite / Legionite", skillLine = 171, -- Alchemy
     spells = {
-      17187, -- Transmute: Arcanite
-      11479, -- Transmute: Iron to Gold
-      11480, -- Transmute: Mithril to Truesilver
-      17559, 17560, 17561, 17562, 17563, 17564, 17565, 17566, -- the elemental and essence transmutes
-      25146, -- Transmute: Elemental Fire
+      17187,   -- Transmute: Arcanite
+      1317279, -- Transmute: Legionite (new in Forever)
     },
-    prefix = "Transmute",
-    note = "All transmutes share this cooldown.",
+  },
+  {
+    id = "telem", name = "Transmute: elementals", skillLine = 171, -- Alchemy
+    spells = {
+      17559, 17560, 17561, 17562, -- Air to Fire, Fire to Earth, Earth to Water, Water to Air
+      17563, 17564, 17565, 17566, -- Undeath to Water, Water to Undeath, Life to Earth, Earth to Life
+    },
   },
   {
     id = "mooncloth", name = "Mooncloth", skillLine = 197, -- Tailoring
