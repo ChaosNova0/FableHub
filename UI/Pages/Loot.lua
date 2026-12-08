@@ -1,7 +1,7 @@
 -- Loot pages (Priorities, Loot history), That's My BIS import and export dialogs and the award window.
 
 local _, ns = ...
-local UI, T, P, L = ns.UI, ns.Theme, ns.Plans, ns.Loot
+local UI, T, P, L = ns.UI, ns.Theme, ns.Perms, ns.Loot
 
 ns.RegisterNavGroup("lootgroup", "Loot", "Interface\\Icons\\INV_Misc_Bag_10_Blue", { "priorities", "loothistory" })
 

@@ -3,7 +3,7 @@
 --   right: Upcoming raids (with sign-up buttons), Craft requests, Bank requests (officers only), Online now
 
 local _, ns = ...
-local UI, T, P = ns.UI, ns.Theme, ns.Plans
+local UI, T, P = ns.UI, ns.Theme, ns.Perms
 
 local GOLD, GREEN = { 1, 0.82, 0 }, { 0.4, 0.85, 0.5 }
 local STATUS_COLORS = { A = GREEN, L = { 0.95, 0.78, 0.35 }, T = { 0.65, 0.7, 1 }, D = { 0.9, 0.4, 0.4 } }
@@ -125,8 +125,8 @@ end
 
 ------------------------------------------------------------------------
 -- Raid banner: on a raid day (from midnight, or 12 hours before) until the
--- raid ends, a banner across the top of Home with your sign-up, your group in
--- the night's raid plan, and what your last ready check said to bring or fix.
+-- raid ends, a banner across the top of Home with your sign-up and what your
+-- last ready check said to bring or fix.
 ------------------------------------------------------------------------
 local BANNER_LEAD, SOON = 12 * 3600, 30 * 60
 local CHECK_MAX_AGE = 7 * 86400
@@ -147,33 +147,6 @@ function ns.RaidBanner(now)
   b.running = now >= occ.start
   b.soon = not b.running and occ.start - now <= SOON
   b.char = (b.signup and b.signup.char) or ns.MyKey()
-
-  -- my group in the night's raid plan (the signed-up character, else any of mine)
-  local plan = P.ForNight(occ.id)[1]
-  b.plan = plan
-  if plan then
-    local mine = {}
-    for k in pairs(FableHubDB.chars or {}) do mine[k] = true end
-    mine[b.char or ""] = true
-    local slot = plan.slots and P.SlotOf(plan, b.char)
-    if not slot then
-      for i = 1, plan.size do if plan.slots[i] and mine[plan.slots[i]] then slot = i; break end end
-    end
-    if slot then
-      b.group = math.ceil(slot / 5)
-      b.mates = {}
-      for i = (b.group - 1) * 5 + 1, b.group * 5 do
-        if plan.slots[i] then b.mates[#b.mates + 1] = plan.slots[i] end
-      end
-      local grp = P.Coverage(plan).groups[b.group]
-      b.party = {}
-      for id in pairs(grp and grp.party or {}) do
-        local buff = ns.BUFF_BY_ID[id]
-        if buff then b.party[#b.party + 1] = buff end
-      end
-      table.sort(b.party, function(x, y) return (x.order or 0) < (y.order or 0) end)
-    end
-  end
 
   -- bring / fix, from my last ready check (if recent)
   local RC = ns.ReadyCheck
@@ -352,10 +325,8 @@ ns.RegisterPanel("home", "Home", "Interface\\Icons\\INV_Misc_Note_01", function(
   bn.title = T.Text(bn, 17, 0.96)
   bn.sub = T.Text(bn, 12, 0.55)
   for _, fs in ipairs({ bn.label, bn.title, bn.sub }) do fs:SetJustifyH("LEFT"); fs:SetWordWrap(false) end
-  bn.planBtn = T.Button(bn, "Raid plan", 80, 22)
   bn.checkBtn = T.Button(bn, "Check now", 84, 22)
-  bn.planBtn:SetPoint("TOPRIGHT", -14, -12)
-  bn.checkBtn:SetPoint("RIGHT", bn.planBtn, "LEFT", -6, 0)
+  bn.checkBtn:SetPoint("RIGHT", bn, "TOPRIGHT", -14, -23)
   bnHead:SetPoint("RIGHT", bn.checkBtn, "LEFT", -8, 0)
   bn.checkBtn:SetScript("OnClick", function()
     if ns.ReadyCheck then ns.ReadyCheck.Run("check"); panel:Refresh() end
@@ -368,7 +339,7 @@ ns.RegisterPanel("home", "Home", "Interface\\Icons\\INV_Misc_Note_01", function(
   end)
   bn.checkBtn:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
-  -- three boxes: sign-up, group, bring / fix
+  -- two boxes: sign-up, bring / fix
   local function Box()
     local f = CreateFrame("Frame", nil, bn)
     T.Fill(f, { 0, 0, 0, 0.22 })
@@ -385,7 +356,7 @@ ns.RegisterPanel("home", "Home", "Interface\\Icons\\INV_Misc_Note_01", function(
     end
     return f
   end
-  bn.boxes = { Box(), Box(), Box() }
+  bn.boxes = { Box(), Box() }
   local changeLink = CreateFrame("Button", nil, bn.boxes[1])
   changeLink:SetSize(60, 14)
   changeLink:SetPoint("BOTTOMLEFT", 10, 8)
@@ -417,16 +388,6 @@ ns.RegisterPanel("home", "Home", "Interface\\Icons\\INV_Misc_Note_01", function(
     if h > 0 then return ("%dh %02dm"):format(h, m) end
     return ("%d minute%s"):format(m, m == 1 and "" or "s")
   end
-  local function Names(keys, max)
-    local out = {}
-    for i, k in ipairs(keys) do
-      if i > max then out[#out + 1] = UI.Dim("+" .. (#keys - max), 0.5); break end
-      local rec = ns.MemberRecord(k)
-      local cls = (rec and rec.class) or (ns.roster[k] and ns.roster[k].class)
-      out[#out + 1] = UI.NameCell(k, cls, true)
-    end
-    return table.concat(out, ", ")
-  end
 
   -- fills the banner; returns its height (0 = hidden)
   local function BannerRefresh(width)
@@ -455,13 +416,7 @@ ns.RegisterPanel("home", "Home", "Interface\\Icons\\INV_Misc_Note_01", function(
     local st = b.signup and b.signup.status
     local role = b.signup and b.signup.role and ns.ROLE_NAMES[b.signup.role]
 
-    bn.planBtn:SetShown(mode ~= "line" and b.plan ~= nil)
-    bn.planBtn:SetScript("OnClick", function()
-      if b.plan then P.openPlan = b.plan.id; Go("raids") end
-    end)
     bn.checkBtn:SetShown(mode == "full")
-    if not bn.planBtn:IsShown() then bn.checkBtn:SetPoint("RIGHT", bn, "TOPRIGHT", -14, -23)
-    else bn.checkBtn:SetPoint("RIGHT", bn.planBtn, "LEFT", -6, 0) end
 
     bnHead:SetScript("OnClick", function()
       if b.soon or b.mode == "signup" then return end -- stays open in the last half hour
@@ -488,7 +443,6 @@ ns.RegisterPanel("home", "Home", "Interface\\Icons\\INV_Misc_Note_01", function(
       else
         local c = STATUS_COLORS[st] or GREEN
         right = UI.Colorize(E.STATUS[st] or "", c[1], c[2], c[3])
-        if b.group then right = right .. UI.Dim("  ·  Group " .. b.group, 0.6) end
         if b.check and #b.fix == 0 then right = right .. UI.Dim("  ·  all set", 0.6) end
       end
       bnLine:SetPoint("RIGHT", bn, "TOPRIGHT", -14, -h / 2)
@@ -521,7 +475,7 @@ ns.RegisterPanel("home", "Home", "Interface\\Icons\\INV_Misc_Note_01", function(
       for _, btn in ipairs(bnSign.btns) do
         btn:SetScript("OnClick", function()
           local char = ns.MyKey()
-          E.SignUp(occ.id, btn.status, char, P.Describe(nil, char).role, "")
+          E.SignUp(occ.id, btn.status, char, E.GuessRole(char), "")
         end)
       end
       bnSign:Show()
@@ -530,8 +484,8 @@ ns.RegisterPanel("home", "Home", "Interface\\Icons\\INV_Misc_Note_01", function(
       return 108
     end
 
-    -- full: three boxes
-    local boxW = math.floor(((width or 600) - 2 * INSET - 28 - 20) / 3)
+    -- full: two boxes
+    local boxW = math.floor(((width or 600) - 2 * INSET - 28 - 10) / 2)
     for i, box in ipairs(bn.boxes) do
       box:ClearAllPoints()
       box:SetPoint("TOPLEFT", 14 + (i - 1) * (boxW + 10), -74)
@@ -540,7 +494,7 @@ ns.RegisterPanel("home", "Home", "Interface\\Icons\\INV_Misc_Note_01", function(
       for _, fs in ipairs(box.lines) do fs:SetText("") end
       box:Show()
     end
-    local b1, b2, b3 = bn.boxes[1], bn.boxes[2], bn.boxes[3]
+    local b1, b2 = bn.boxes[1], bn.boxes[2]
     b1.head:SetText("YOUR SIGN-UP")
     local c = STATUS_COLORS[st] or GREEN
     b1.lines[1]:SetText(UI.Colorize(E.STATUS[st] or "", c[1], c[2], c[3]))
@@ -549,40 +503,24 @@ ns.RegisterPanel("home", "Home", "Interface\\Icons\\INV_Misc_Note_01", function(
     b1.lines[2]:SetText(UI.NameCell(b.char, charCls, true) .. (role and UI.Dim("  ·  " .. role, 0.6) or ""))
     changeLink.text:SetTextColor(ar, ag, ab, 1)
 
-    b2.head:SetText("YOUR GROUP")
-    if b.plan then b2.headR:SetText(b.plan.name or "") end
-    if b.group then
-      b2.lines[1]:SetText("Group " .. b.group)
-      b2.lines[2]:SetText(Names(b.mates, 5))
-      local buffs = {}
-      for i, buff in ipairs(b.party or {}) do if i <= 3 then buffs[#buffs + 1] = buff.name end end
-      b2.lines[3]:SetText(#buffs > 0 and UI.Dim("Party buffs: " .. table.concat(buffs, ", "), 0.75) or "")
-    elseif b.plan then
-      b2.lines[1]:SetText(UI.Dim("Not placed yet", 0.6))
-      b2.lines[2]:SetText(UI.Dim("Officers are still arranging groups.", 0.75))
-    else
-      b2.lines[1]:SetText(UI.Dim("No raid plan yet", 0.6))
-      b2.lines[2]:SetText(UI.Dim("Groups show here once officers make one.", 0.75))
-    end
-
-    b3.head:SetText("BRING / FIX")
+    b2.head:SetText("BRING / FIX")
     local NO = "|TInterface\\RaidFrame\\ReadyCheck-NotReady:12:12|t "
     local YES = "|TInterface\\RaidFrame\\ReadyCheck-Ready:12:12|t "
     if b.check then
-      b3.headR:SetText("last check " .. (now - b.check.at < 86400 and E.FormatTime(b.check.at) or date("%a", b.check.at)))
+      b2.headR:SetText("last check " .. (now - b.check.at < 86400 and E.FormatTime(b.check.at) or date("%a", b.check.at)))
       local row = 1
       for _, f in ipairs(b.fix) do
         if row > 3 then break end
-        b3.lines[row]:SetText(NO .. UI.Colorize(f, 0.94, 0.63, 0.48))
+        b2.lines[row]:SetText(NO .. UI.Colorize(f, 0.94, 0.63, 0.48))
         row = row + 1
       end
-      if row <= 4 and #b.ok > 0 then b3.lines[row]:SetText(YES .. UI.Dim(table.concat(b.ok, ", "), 0.7)) end
-      if #b.fix == 0 then b3.lines[1]:SetText(YES .. UI.Colorize("All set", GREEN[1], GREEN[2], GREEN[3])); b3.lines[2]:SetText(UI.Dim(table.concat(b.ok, ", "), 0.7)) end
+      if row <= 4 and #b.ok > 0 then b2.lines[row]:SetText(YES .. UI.Dim(table.concat(b.ok, ", "), 0.7)) end
+      if #b.fix == 0 then b2.lines[1]:SetText(YES .. UI.Colorize("All set", GREEN[1], GREEN[2], GREEN[3])); b2.lines[2]:SetText(UI.Dim(table.concat(b.ok, ", "), 0.7)) end
     else
-      b3.lines[1]:SetText(UI.Dim("No ready check yet", 0.6))
-      b3.lines[2]:SetText(UI.Dim("Check now looks at your flask, food and enchants.", 0.75))
+      b2.lines[1]:SetText(UI.Dim("No ready check yet", 0.6))
+      b2.lines[2]:SetText(UI.Dim("Check now looks at your flask, food and enchants.", 0.75))
     end
-    for _, fs in ipairs(b3.lines) do T.SetFont(fs, 12) end
+    for _, fs in ipairs(b2.lines) do T.SetFont(fs, 12) end
     bn:SetHeight(172)
     bn:Show()
     return 172
@@ -739,7 +677,7 @@ ns.RegisterPanel("home", "Home", "Interface\\Icons\\INV_Misc_Note_01", function(
             btn:SetScript("OnClick", function()
               local cur = E.MySignup(occ.id)
               local char = (cur and cur.char) or ns.MyKey()
-              local role = (cur and cur.role) or P.Describe(nil, char).role
+              local role = (cur and cur.role) or E.GuessRole(char)
               E.SignUp(occ.id, st, char, role, cur and cur.note or "")
             end)
           end

@@ -16,7 +16,7 @@
 -- "done" copy can't keep a live request away.
 
 local _, ns = ...
-local Enc, P = ns.Encode, ns.Plans
+local Enc, P = ns.Encode, ns.Perms
 local R = {}
 ns.Requests = R
 

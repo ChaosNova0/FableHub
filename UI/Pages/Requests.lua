@@ -1,7 +1,7 @@
 -- Requests page (Professions > Requests) and the new-request window.
 
 local _, ns = ...
-local UI, T, P, R = ns.UI, ns.Theme, ns.Plans, ns.Requests
+local UI, T, P, R = ns.UI, ns.Theme, ns.Perms, ns.Requests
 
 local GREEN, GOLD = { 0.4, 0.85, 0.5 }, { 1, 0.82, 0 }
 
@@ -161,22 +161,19 @@ ns.RegisterPanel("requests", "Craft Requests", nil, function(panel)
     end
   end)
 
-  -- opts (optional): qty and note to fill in (e.g. from the Craftsman's Writs page)
-  local function OpenNew(recipe, prof, item, opts)
-    opts = type(opts) == "table" and opts or {}
-    local qty = math.max(1, math.min(99, math.floor(tonumber(opts.qty) or 1)))
-    st = { recipe = recipe, prof = prof, item = item, qty = qty, mats = "all", text = "" }
+  local function OpenNew(recipe, prof, item)
+    st = { recipe = recipe, prof = prof, item = item, qty = 1, mats = "all", text = "" }
     input:SetText(""); dStatus:SetText("")
-    noteBox:SetText(type(opts.note) == "string" and opts.note:sub(1, 80) or "")
+    noteBox:SetText("")
     st.recipe, st.prof, st.item = recipe, prof, item
     dlg:Show()
     dlg:Refresh()
     if not recipe then input:SetFocus() end
   end
   newBtn:SetScript("OnClick", function() OpenNew() end)
-  R.OpenNew = function(recipe, prof, item, opts)
+  R.OpenNew = function(recipe, prof, item)
     if ns.UI.ShowPanel then ns.UI.ShowPanel("requests") end
-    OpenNew(recipe, prof, item, opts)
+    OpenNew(recipe, prof, item)
   end
   R.dialogState = function() return st end -- for tests
 

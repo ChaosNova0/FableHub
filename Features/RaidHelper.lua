@@ -9,7 +9,7 @@
 -- in-game answer given later still wins (and the other way round).
 
 local _, ns = ...
-local Enc, P = ns.Encode, ns.Plans
+local Enc, P = ns.Encode, ns.Perms
 local RH = {}
 ns.RaidHelper = RH
 

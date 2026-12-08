@@ -609,62 +609,11 @@ function UI.CreateList(parent, columns, rowHeight, opts)
   return list
 end
 
-------------------------------------------------------------------------
--- Drag and drop: UI.BeginDrag(payload, label); drop targets set frame.OnDrop
-------------------------------------------------------------------------
-local ghost
-UI.dropTargets = {}
-
-function UI.RegisterDropTarget(frame) table.insert(UI.dropTargets, frame) end
-
 -- MouseIsOver() was removed from the modern client; frames have IsMouseOver()
 function UI.IsMouseOver(f)
   if f.IsMouseOver then return f:IsMouseOver() end
   if MouseIsOver then return MouseIsOver(f) end
   return false
-end
-
-local function TargetUnderCursor()
-  for _, f in ipairs(UI.dropTargets) do
-    if f:IsVisible() and f.OnDrop and UI.IsMouseOver(f) then return f end
-  end
-end
-
-function UI.BeginDrag(payload, label)
-  if not ghost then
-    ghost = CreateFrame("Frame", nil, UIParent)
-    ghost:SetFrameStrata("TOOLTIP")
-    ghost:SetSize(160, 22)
-    T.Fill(ghost, { 0.07, 0.06, 0.05, 0.95 })
-    T.Border(ghost, 0.3)
-    ghost.text = T.Text(ghost, 12, 1)
-    ghost.text:SetPoint("LEFT", 8, 0)
-    ghost:Hide()
-  end
-  ghost.payload = payload
-  ghost.text:SetText(label or "")
-  ghost:SetWidth(math.max(100, (ghost.text:GetStringWidth() or 100) + 18))
-  local hovered
-  ghost:SetScript("OnUpdate", function(self)
-    local x, y = GetCursorPosition()
-    local s = UIParent:GetEffectiveScale()
-    self:ClearAllPoints()
-    self:SetPoint("LEFT", UIParent, "BOTTOMLEFT", x / s + 12, y / s)
-    local target = TargetUnderCursor()
-    if target ~= hovered then
-      if hovered and hovered.SetDropHover then hovered:SetDropHover(false) end
-      if target and target.SetDropHover then target:SetDropHover(true) end
-      hovered = target
-    end
-    if not IsMouseButtonDown("LeftButton") then
-      self:SetScript("OnUpdate", nil)
-      self:Hide()
-      if hovered and hovered.SetDropHover then hovered:SetDropHover(false) end
-      local t = TargetUnderCursor()
-      if t then t.OnDrop(t, self.payload) end
-    end
-  end)
-  ghost:Show()
 end
 
 ------------------------------------------------------------------------
@@ -895,7 +844,7 @@ local function Build()
     local p = panels[id]
     local grp = p.group and groups[p.group]
     while grp and grp.parent and groups[grp.parent] do grp = groups[grp.parent] end -- emit from the top group
-    -- "titlebar" pages (Settings, Feature permissions) open from the title bar, not the sidebar
+    -- "titlebar" pages (Settings, Officer settings) open from the title bar, not the sidebar
     if p.group ~= "titlebar" and grp then
       if not emitted[grp.id] then
         emitted[grp.id] = true

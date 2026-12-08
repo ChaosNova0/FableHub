@@ -434,7 +434,7 @@ function R.Start(itemID, seconds, tag)
   R.last[tag] = R.current
   Say(("Roll for %s: /roll %d main spec, /roll %d off spec (%d sec)"):format(ItemLink(itemID), R.MS, R.OS, seconds), true)
   -- popups for FableHub users in the group, and for ourselves
-  if ns.Plans.CanEdit("loot") and ns.SendGroup then
+  if ns.Perms.CanEdit("loot") and ns.SendGroup then
     ns.SendGroup("o", ("1^S^%s^%d^%d^%d^%d"):format(rid, itemID, R.MS, R.OS, R.current.endsAt), seconds)
   end
   if ns.Option("rollPopup") then
@@ -479,7 +479,7 @@ function R.Stop(replaced)
   Invalidate()
   -- ended early: popups close now, not at the time they were given
   if not replaced and cur.rid and cur.endsAt and cur.endsAt - ns.Now() > 1 and ns.SendGroup
-     and ns.Plans.CanEdit("loot") then
+     and ns.Perms.CanEdit("loot") then
     ns.SendGroup("o", "1^E^" .. cur.rid, 10)
   end
   local inc = R.incoming
@@ -528,7 +528,7 @@ function R.Cancel(tag)
     R.current = nil
     if roll.open then
       Say(("Roll for %s cancelled."):format(ItemLink(roll.item)))
-      if roll.rid and ns.SendGroup and ns.Plans.CanEdit("loot") then ns.SendGroup("o", "1^X^" .. roll.rid, 10) end
+      if roll.rid and ns.SendGroup and ns.Perms.CanEdit("loot") then ns.SendGroup("o", "1^X^" .. roll.rid, 10) end
     end
     local inc = R.incoming
     if inc and inc.own and inc.rid == roll.rid then R.ClosePopup() end
@@ -647,7 +647,7 @@ ns.GroupHandlers.o = function(who, payload, channel, raw)
   if who and who ~= m.key then return end
   who = m.key
   if who == ns.MyKey() then return end
-  if not ns.Plans.IsOfficer(who, "loot") then return end
+  if not ns.Perms.IsOfficer(who, "loot") then return end
   local kind = payload:match("^1%^(%u)%^")
   if kind == "S" then
     local rid, item, ms, os, endsAt = payload:match("^1%^S%^(%w%w?%w?%w?)%^(%d+)%^(%d+)%^(%d+)%^(%d+)$")

@@ -206,6 +206,71 @@ function T.Toggle(parent, label, onChange)
   return b
 end
 
+-- Horizontal slider: a thin track filled with the accent up to a small knob.
+-- Values snap to `step` (rounded here, not left to the game), and the mouse
+-- wheel nudges by one step. onChange(value) runs only when the player moves it:
+-- s:SetTo(value) from code (a page refresh) moves the knob quietly.
+function T.Slider(parent, width, min, max, step, onChange)
+  local s = CreateFrame("Slider", nil, parent)
+  s:SetSize(width or 140, 16)
+  s:SetOrientation("HORIZONTAL")
+  s:SetMinMaxValues(min, max)
+  s:SetValueStep(step)
+  s:SetHitRectInsets(0, 0, -4, -4) -- a little easier to grab
+  local track = s:CreateTexture(nil, "BACKGROUND")
+  track:SetPoint("LEFT")
+  track:SetPoint("RIGHT")
+  track:SetHeight(4)
+  track:SetColorTexture(0.267, 0.267, 0.267, 0.65)
+  local fill = s:CreateTexture(nil, "ARTWORK")
+  fill:SetPoint("LEFT", track, "LEFT")
+  fill:SetHeight(4)
+  local thumb = s:CreateTexture(nil, "OVERLAY")
+  thumb:SetSize(8, 14)
+  thumb:SetColorTexture(1, 1, 1, 0.85)
+  s:SetThumbTexture(thumb)
+
+  local current, quiet, hover = nil, false, false
+  local function Round(v)
+    v = min + math.floor(((tonumber(v) or min) - min) / step + 0.5) * step
+    return math.max(min, math.min(max, v))
+  end
+  local function Paint(v)
+    local r, g, b = T.Accent()
+    fill:SetColorTexture(r, g, b, 0.75)
+    if hover then thumb:SetColorTexture(r, g, b, 1) else thumb:SetColorTexture(1, 1, 1, 0.85) end
+    local w = s:GetWidth() or 0
+    local part = max > min and (v - min) / (max - min) or 0
+    fill:SetWidth(math.max(1, 4 + part * math.max(0, w - 8)))
+  end
+  s:SetScript("OnValueChanged", function(self, v)
+    local r = Round(v)
+    if r ~= v then self:SetValue(r) end -- snap the knob to the step
+    Paint(r)
+    if quiet or r == current then return end
+    current = r
+    onChange(r)
+  end)
+  s:EnableMouseWheel(true)
+  s:SetScript("OnMouseWheel", function(self, delta)
+    self:SetValue(Round(Round(current or min) + (delta > 0 and step or -step)))
+  end)
+  s:SetScript("OnEnter", function() hover = true; Paint(current or min) end)
+  s:SetScript("OnLeave", function() hover = false; Paint(current or min) end)
+  -- (current keeps the exact value, so a value off the steps, such as 42 from
+  -- /fhub opacity, still changes when the knob is dragged to its nearest step)
+  function s:SetTo(v)
+    v = math.max(min, math.min(max, tonumber(v) or min))
+    quiet = true
+    self:SetValue(Round(v))
+    quiet = false
+    current = v
+    Paint(Round(v))
+  end
+  function s:Current() return current end
+  return s
+end
+
 -- Flat "X" close button
 function T.CloseButton(parent, onClick)
   local b = CreateFrame("Button", nil, parent)

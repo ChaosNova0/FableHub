@@ -33,7 +33,7 @@
 -- name, or a spelling two group members share, records nothing.
 
 local _, ns = ...
-local Enc, P = ns.Encode, ns.Plans
+local Enc, P = ns.Encode, ns.Perms
 local L = {}
 ns.Loot = L
 
@@ -974,10 +974,11 @@ function L.GiveMasterLoot(itemID, memberId)
   return slot
 end
 
--- Says who got it in raid (or party) chat, when announcing is on
+-- Says who got it in raid (or party) chat, when announcing is on. Only for
+-- ranks with the Loot permission, like the award window itself.
 function L.AnnounceAward(itemID, name, opts)
   opts = opts or {}
-  if not ns.Option("lootAnnounce") or not SendChatMessage then return end
+  if not ns.Option("lootAnnounce") or not P.CanEdit("loot") or not SendChatMessage then return end
   local chan = (IsInRaid and IsInRaid() and "RAID") or (IsInGroup and IsInGroup() and "PARTY") or nil
   if not chan then return end
   local info = L.ItemInfo(itemID)

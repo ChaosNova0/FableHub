@@ -1,12 +1,15 @@
--- Feature permissions page (opened from Settings > Officers): the Guild Master
--- ticks which ranks may use each officer feature (and asking the guild bank).
--- Everyone else can look but not change it. See Plans.lua for the rules.
+-- Officer settings page (opened from Settings > Officer tools). Two parts:
+--   Officer ranks: which guild ranks count as officers ("Up to <rank>").
+--   Who can use what: the Guild Master ticks which ranks may use each officer
+--   feature (and asking the guild bank).
+-- Only the Guild Master changes either; officers can look (read-only, with a
+-- note saying so). See Features/Permissions.lua for the rules.
 
 local _, ns = ...
 local UI, T = ns.UI, ns.Theme
 
-ns.RegisterPanel("permissions", "Feature permissions", nil, function(panel)
-  local P = ns.Plans
+ns.RegisterPanel("permissions", "Officer settings", nil, function(panel)
+  local P = ns.Perms
   local NAME_W, RESET_W, MIN_COL, MAX_COL, ROW_H = 150, 64, 46, 110, 30
 
   local back = T.Button(panel, "< Settings", 84, 22)
@@ -15,16 +18,55 @@ ns.RegisterPanel("permissions", "Feature permissions", nil, function(panel)
 
   local title = T.Text(panel, 15, 1)
   title:SetPoint("LEFT", back, "RIGHT", 12, 0)
-  title:SetText("Who can use what")
+  title:SetText("Officer settings")
+
+  local function Heading(text)
+    local fs = T.Text(panel, 11, 0.45)
+    fs:SetText(text:upper())
+    local line = panel:CreateTexture(nil, "ARTWORK")
+    line:SetColorTexture(1, 1, 1, 0.07)
+    line:SetHeight(1)
+    line:SetPoint("TOPLEFT", fs, "TOPLEFT", 0, -16)
+    line:SetPoint("RIGHT", panel, "RIGHT", 0, 0)
+    return fs
+  end
+
+  -- officer ranks: the Guild Master picks from a menu; everyone else sees the
+  -- setting as text
+  local ranksHead = Heading("Officer ranks")
+  ranksHead:SetPoint("TOPLEFT", 0, -36)
+  local function RankName(i)
+    local names = P.RankNames()
+    return names[i] or ("Rank " .. (i + 1))
+  end
+  local rankBtn = T.Button(panel, "Officer ranks", 220, 22)
+  rankBtn:SetPoint("TOPLEFT", 0, -62)
+  rankBtn:SetScript("OnClick", function(self)
+    if not P.IsGuildMaster() then return end
+    local _, n = P.RankNames()
+    local items = {}
+    for i = 0, n - 1 do
+      items[#items + 1] = { text = "Up to " .. RankName(i), checked = P.OfficerRank() == i,
+                            onClick = function() P.SetOfficerRank(i); panel:Refresh() end }
+    end
+    T.Menu(self, items, 200)
+  end)
+  local rankText = T.Text(panel, 12, 0.85)
+  rankText:SetPoint("TOPLEFT", 0, -66)
+  local rankNote = T.Text(panel, 11, 0.45)
+  rankNote:SetJustifyH("LEFT")
+
+  local permsHead = Heading("Who can use what")
+  permsHead:SetPoint("TOPLEFT", 0, -102)
 
   local intro = T.Text(panel, 12, 0.6)
-  intro:SetPoint("TOPLEFT", 0, -32)
+  intro:SetPoint("TOPLEFT", 0, -128)
   intro:SetPoint("RIGHT", panel, "RIGHT", 0, 0)
   intro:SetJustifyH("LEFT")
   intro:SetWordWrap(true)
 
   local resetAll = T.Button(panel, "Reset all", 80, 22)
-  resetAll:SetPoint("TOPRIGHT", 0, 0)
+  resetAll:SetPoint("TOPRIGHT", 0, -94)
   resetAll:SetScript("OnClick", function() P.ResetPerm(nil); panel:Refresh() end)
   resetAll:SetScript("OnEnter", function(self)
     GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
@@ -114,11 +156,26 @@ ns.RegisterPanel("permissions", "Feature permissions", nil, function(panel)
     local gm = P.IsGuildMaster()
     local names, n = P.RankNames()
     if n == 0 then n = 1 end
+    -- officer ranks
+    rankBtn:SetText("Officer ranks: up to " .. RankName(P.OfficerRank()))
+    rankText:SetText("Officer ranks: up to " .. RankName(P.OfficerRank()))
+    rankBtn:SetShown(gm)
+    rankText:SetShown(not gm)
+    rankNote:ClearAllPoints()
+    if gm then
+      rankNote:SetPoint("LEFT", rankBtn, "RIGHT", 12, 0)
+      rankNote:SetText("Ranks from the Guild Master down to this one are officers.")
+    else
+      rankNote:SetPoint("LEFT", rankText, "RIGHT", 12, 0)
+      rankNote:SetText("Only the Guild Master can change this.")
+    end
+    rankNote:SetPoint("RIGHT", panel, "RIGHT", 0, 0)
+
     intro:SetText(gm and "Tick the ranks that may use each feature. Changes reach the guild straight away. Features you haven't changed follow the officer ranks setting; the Guild Master can always use everything."
       or "Only the Guild Master can change these. Hover a feature for what it covers.")
     resetAll:SetShown(gm)
 
-    local top = 32 + math.max(18, intro:GetStringHeight() or 18) + 12
+    local top = 128 + math.max(18, intro:GetStringHeight() or 18) + 12
     scroll:ClearAllPoints()
     scroll:SetPoint("TOPLEFT", 0, -top)
     scroll:SetPoint("BOTTOMRIGHT", 0, 0)
@@ -170,10 +227,10 @@ ns.RegisterPanel("permissions", "Feature permissions", nil, function(panel)
       row.reset:SetPoint("LEFT", row, "LEFT", NAME_W + n * colW + 6, 0)
       row.reset:SetShown(gm and custom)
     end
-    UI.SetHint(gm and "Click a switch to allow or block a rank. Hover a feature for what it covers. The mouse wheel scrolls sideways if there are many ranks."
-      or "Hover a feature for what it covers.")
+    UI.SetHint(gm and "Pick the officer ranks, then click a switch to allow or block a rank. Hover a feature for what it covers. The mouse wheel scrolls the table sideways if there are many ranks."
+      or "Only the Guild Master can change these. Hover a feature for what it covers.")
   end
   panel:SetScript("OnSizeChanged", function() if panel:IsShown() then panel:Refresh() end end)
 end, "titlebar")
 
-ns.On("PLANS_CHANGED", function() if ns.UI.QueueRefresh then ns.UI.QueueRefresh() end end)
+ns.On("PERMS_CHANGED", function() if ns.UI.QueueRefresh then ns.UI.QueueRefresh() end end)

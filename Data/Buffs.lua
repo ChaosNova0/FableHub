@@ -3,8 +3,9 @@
 -- Started from original (Vanilla) WoW and checked against Wowhead's Forever
 -- database in December 2026 (which abilities exist, and which are talents).
 -- Forever's class tuning keeps changing, so this file is meant to be edited:
--- add, remove or retune entries here and the raid builder picks the changes
--- up automatically.
+-- add, remove or retune entries here. Each member's FableHub looks for these
+-- in their spellbook and talents (Scan.lua) and shares what it finds in their
+-- record; the ready check uses it too.
 --
 -- Fields
 --   id       short unique id (sent over the network, keep it short and stable)
@@ -148,21 +149,9 @@ ns.BUFFS = {
     detect = { "Tranquilizing Shot" }, base = true, icon = I .. "Spell_Nature_Drowsy" },
 }
 
-ns.BUFF_BY_ID = {}
-for i, b in ipairs(ns.BUFFS) do
-  b.order = i
-  ns.BUFF_BY_ID[b.id] = b
-end
-
-ns.BUFF_CATEGORIES = {
-  { cat = "raid", title = "Raid buffs" },
-  { cat = "debuff", title = "Boss debuffs" },
-  { cat = "utility", title = "Utility" },
-  { cat = "party", title = "Party buffs" },
-}
-
 ------------------------------------------------------------------------
--- Talent trees -> role. Trees are in the game's fixed order per class.
+-- Talent trees -> role (the role offered when signing up to a raid night).
+-- Trees are in the game's fixed order per class.
 ------------------------------------------------------------------------
 ns.TREE_ROLES = {
   WARRIOR = { "MELEE", "MELEE", "TANK" },
@@ -182,4 +171,3 @@ ns.DEFAULT_ROLE = {
 }
 ns.ROLES = { "TANK", "HEALER", "MELEE", "RANGED" }
 ns.ROLE_NAMES = { TANK = "Tank", HEALER = "Healer", MELEE = "Melee", RANGED = "Ranged" }
-ns.ROLE_SHORT = { TANK = "T", HEALER = "H", MELEE = "M", RANGED = "R" }

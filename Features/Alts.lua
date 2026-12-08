@@ -10,7 +10,7 @@
 -- the member changes something themselves.
 
 local _, ns = ...
-local Enc, P = ns.Encode, ns.Plans
+local Enc, P = ns.Encode, ns.Perms
 local A = {}
 ns.Alts = A
 

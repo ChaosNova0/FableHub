@@ -26,7 +26,7 @@ local LOG_TEXT = { d = "deposited", w = "withdrew", m = "moved", r = "repaired w
 ns.RegisterNavGroup("bankgroup", "Guild Bank", "Interface\\Icons\\INV_Misc_Bag_10_Green", { "guildbank", "bankrequests" })
 
 ns.RegisterPanel("guildbank", "Contents", nil, function(panel)
-  local T, B, P = ns.Theme, ns.GuildBank, ns.Plans
+  local T, B, P = ns.Theme, ns.GuildBank, ns.Perms
   local view, selectedTab, filterText = "items", nil, ""
 
   -- top bar: views, search, gold
@@ -333,7 +333,7 @@ ns.RegisterPanel("guildbank", "Contents", nil, function(panel)
 end, "bankgroup")
 
 ns.RegisterPanel("bankrequests", "Requests", nil, function(panel)
-  local T, B, P = ns.Theme, ns.GuildBank, ns.Plans
+  local T, B, P = ns.Theme, ns.GuildBank, ns.Perms
   local info = T.Text(panel, 11, 0.45)
   info:SetPoint("TOPLEFT", 0, -4)
   local list = UI.CreateList(panel, {

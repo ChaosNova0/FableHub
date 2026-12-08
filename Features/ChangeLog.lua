@@ -10,7 +10,7 @@
 -- g.changelog = { { ts, by, text, key, item, n, ids = { [id] = true } }, ... } newest first
 
 local _, ns = ...
-local Enc, P = ns.Encode, ns.Plans
+local Enc, P = ns.Encode, ns.Perms
 local CL = {}
 ns.ChangeLog = CL
 
@@ -53,7 +53,7 @@ local D = {}
 
 -- the feature a change's author (`by`) must have for a received change to be
 -- logged (nil = officer / Guild Master); see Observe
-local FEATURE = { P = "plans", V = "raids", O = "raids", B = "loot", M = "loot", L = "loot", Z = "announce",
+local FEATURE = { V = "raids", O = "raids", B = "loot", M = "loot", L = "loot", Z = "announce",
                   X = "alts", q = "bankreq" }
 
 -- feature permissions (Guild Master)
@@ -71,14 +71,6 @@ D.C = function(payload)
   local names = P.RankNames()
   local rankName = rank and names[rank] or ("Rank " .. ((rank or 0) + 1))
   return { id = "C" .. ts, key = "cfg", ts = ts, by = f[2], text = "set officer ranks: up to " .. rankName }
-end
-
--- shared raid plans
-D.P = function(payload)
-  local plan = P.Decode(payload)
-  if not plan then return nil end
-  return { id = "P" .. plan.id .. "@" .. plan.ts, key = "plan:" .. plan.id, ts = plan.ts, by = plan.author,
-           text = (plan.deleted and "deleted raid plan " or "shared raid plan ") .. Quote(plan.name) }
 end
 
 -- raid nights
@@ -209,7 +201,7 @@ end
 -- others' changes: Comm.lua notes which message is being handled (ns.receiving,
 -- and who it came from: ns.receivingSender), and each feature fires its
 -- "changed" event only when it accepts the change
-for _, event in ipairs({ "PLANS_CHANGED", "EVENTS_CHANGED", "LOOT_CHANGED", "ANNOUNCE_CHANGED", "ALTS_CHANGED", "BANK_CHANGED" }) do
+for _, event in ipairs({ "PERMS_CHANGED", "EVENTS_CHANGED", "LOOT_CHANGED", "ANNOUNCE_CHANGED", "ALTS_CHANGED", "BANK_CHANGED" }) do
   ns.On(event, function()
     if ns.receiving and ns.receivingSender then Observe(ns.receiving, ns.receivingPayload, false) end
   end)

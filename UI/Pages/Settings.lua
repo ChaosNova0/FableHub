@@ -1,14 +1,30 @@
 -- Settings: every FableHub option in one place. Opened from the cog next to the close button.
+--
+-- Two columns (one under the other when the window is narrow), in sections:
+--   left:  Window, Chat alerts, Raids & loot, Privacy
+--   right: Officer tools, Data & troubleshooting, Developer (developer
+--          accounts only), then the version line
+-- Officer-only controls are hidden from anyone who can't use them, rather than
+-- greyed out: each row has a show() test, and panel:Refresh lays the rows out
+-- again (positions worked out on every refresh), so hidden rows leave no gaps.
+-- A section heading only shows when something under it does.
+--   announce loot, award window, roll length -> P.CanEdit("loot")
+--   guild bank request alert                 -> P.CanEdit("bankreq")
+--   change log                               -> P.CanEdit() (officers)
+--   Officer settings button                  -> officers (the Guild Master
+--     changes things there; other officers can look)
+--   everyone else sees one line: "Officer ranks: up to <rank>"
+-- Every switch has hover help.
 
 local _, ns = ...
 local UI = ns.UI
 
 ns.RegisterPanel("settings", "Settings", "Interface\\Icons\\Trade_Engineering", function(panel)
-  local T, P = ns.Theme, ns.Plans
+  local T, P = ns.Theme, ns.Perms
   local refreshers = {}
 
-  -- the page scrolls; when the window is narrow the Officers/Data column moves
-  -- under the General/Alerts column instead of sitting beside it
+  -- the page scrolls; when the window is narrow the right-hand column moves
+  -- under the left one instead of sitting beside it
   local scroll = CreateFrame("ScrollFrame", nil, panel)
   scroll:SetAllPoints()
   local body = CreateFrame("Frame", nil, scroll)
@@ -35,103 +51,152 @@ ns.RegisterPanel("settings", "Settings", "Interface\\Icons\\Trade_Engineering", 
   scroll:EnableMouseWheel(true)
   scroll:SetScript("OnMouseWheel", function(_, delta) ScrollTo((scroll:GetVerticalScroll() or 0) - delta * 40) end)
 
+  local function AddTip(f, title, tip)
+    f.tip = tip
+    f:HookScript("OnEnter", function(b)
+      GameTooltip:SetOwner(b, "ANCHOR_RIGHT")
+      GameTooltip:AddLine(title, 1, 1, 1)
+      GameTooltip:AddLine(tip, 0.8, 0.8, 0.8, true)
+      GameTooltip:Show()
+    end)
+    f:HookScript("OnLeave", function() GameTooltip:Hide() end)
+  end
+
+  -- A column is a list of rows: { f = frame, h = height, show = fn or nil,
+  -- header = true for section headings, label = text }. Layout() places the
+  -- rows that show, top to bottom.
   local function Column()
-    local col = { y = 0 }
+    local col = { items = {} }
     col.frame = CreateFrame("Frame", nil, body)
     col.frame:SetSize(300, 10)
     local parentFrame = col.frame
-    local x = 0
+    local function Add(f, h, show, label, header)
+      local it = { f = f, h = h, show = show, label = label, header = header }
+      col.items[#col.items + 1] = it
+      return it
+    end
     function col:Header(text)
-      if self.y < 0 then self.y = self.y - 10 end
-      local fs = T.Text(parentFrame, 11, 0.45)
-      fs:SetPoint("TOPLEFT", x, self.y)
+      local f = CreateFrame("Frame", nil, parentFrame)
+      f:SetSize(300, 24)
+      local fs = T.Text(f, 11, 0.45)
+      fs:SetPoint("TOPLEFT", 0, 0)
       fs:SetText(text:upper())
-      local line = parentFrame:CreateTexture(nil, "ARTWORK")
+      local line = f:CreateTexture(nil, "ARTWORK")
       line:SetColorTexture(1, 1, 1, 0.07)
       line:SetHeight(1)
-      line:SetPoint("TOPLEFT", x, self.y - 16)
+      line:SetPoint("TOPLEFT", 0, -16)
       line:SetWidth(300)
-      self.y = self.y - 24
+      Add(f, 24, nil, text, true)
     end
-    function col:Toggle(label, get, set, tip)
+    function col:Toggle(label, get, set, tip, show)
       local t = T.Toggle(parentFrame, label, function(v) set(v); panel:Refresh() end)
-      t:SetPoint("TOPLEFT", x, self.y)
-      if tip then
-        t:HookScript("OnEnter", function(b)
-          GameTooltip:SetOwner(b, "ANCHOR_RIGHT")
-          GameTooltip:AddLine(label, 1, 1, 1)
-          GameTooltip:AddLine(tip, 0.8, 0.8, 0.8, true)
-          GameTooltip:Show()
-        end)
-        t:HookScript("OnLeave", function() GameTooltip:Hide() end)
-      end
+      if tip then AddTip(t, label, tip) end
       refreshers[#refreshers + 1] = function() t:SetChecked(get()) end
-      self.y = self.y - 26
+      Add(t, 26, show, label)
       return t
     end
-    function col:Option(label, key, tip)
-      return self:Toggle(label, function() return ns.Option(key) end, function(v) ns.SetOption(key, v) end, tip)
+    function col:Option(label, key, tip, show)
+      return self:Toggle(label, function() return ns.Option(key) end, function(v) ns.SetOption(key, v) end, tip, show)
     end
-    function col:Button(text, width, onClick)
+    function col:Button(text, width, onClick, tip, show)
       local b = T.Button(parentFrame, text, width)
-      b:SetPoint("TOPLEFT", x, self.y)
       b:SetScript("OnClick", onClick)
-      self.y = self.y - 30
+      if tip then AddTip(b, text, tip) end
+      Add(b, 30, show, text)
       return b
     end
-    function col:Note()
+    function col:Note(show)
       local fs = T.Text(parentFrame, 11, 0.45)
-      fs:SetPoint("TOPLEFT", x, self.y)
       fs:SetWidth(300)
       fs:SetJustifyH("LEFT")
-      self.y = self.y - 20
+      Add(fs, 20, show, "note")
       return fs
+    end
+    -- any other frame, `h` tall
+    function col:Row(f, h, label, show)
+      Add(f, h, show, label)
+      return f
+    end
+    function col:Layout()
+      local header
+      for _, it in ipairs(self.items) do
+        if it.header then
+          header = it
+          it.on = false
+        else
+          it.on = (it.show == nil) or (it.show() and true or false)
+          if it.on and header then header.on = true end
+        end
+      end
+      local y = 0
+      for _, it in ipairs(self.items) do
+        it.f:SetShown(it.on)
+        if it.on then
+          if it.header and y < 0 then y = y - 10 end
+          it.f:ClearAllPoints()
+          it.f:SetPoint("TOPLEFT", parentFrame, "TOPLEFT", 0, y)
+          it.y = y
+          y = y - it.h
+        else
+          it.y = nil
+        end
+      end
+      self.height = -y + 4
     end
     return col
   end
 
+  local function LootOfficer() return P.CanEdit("loot") end
+  local function Officer() return P.CanEdit() end
+
   ------------------------------------------------------------------------
   local L = Column()
-  L:Header("General")
+  L:Header("Window")
   L:Toggle("Show the minimap button", function() return not (FableHubDB.settings.minimap and FableHubDB.settings.minimap.hide) end,
-    function() if ns.ToggleMinimapButton then ns.ToggleMinimapButton() end end)
+    function() if ns.ToggleMinimapButton then ns.ToggleMinimapButton() end end,
+    "A FableHub button on the edge of the minimap: click it to open FableHub, drag it to move it around. /fhub minimap also shows or hides it.")
+  L:Option("Request count on the minimap button", "minimapBadge",
+    "A small number on the minimap button when there are open craft requests one of your characters can make.")
   L:Option("FableHub tab on the Guild window", "guildTab", "Adds a FableHub tab under the tabs down the right-hand side of the game's Guild & Communities window. It only shows while you're in a guild.")
   L:Option("Open on Home each session", "homeFirst", "Otherwise FableHub reopens on the page you last used.")
   L:Option("Getting started tips on Home", "homeTips", "A card on Home listing setup still to do, such as professions whose recipes haven't been shared yet.")
 
-  -- window opacity: - / +
-  local opLabel = T.Text(L.frame, 12, 0.8)
-  opLabel:SetPoint("TOPLEFT", 0, L.y - 4)
-  local function SetOpacity(n)
-    n = math.max(50, math.min(100, n))
+  -- window opacity: a slider from 50% to 100% in steps of 5
+  local opRow = CreateFrame("Frame", nil, L.frame)
+  opRow:SetSize(300, 26)
+  local opLabel = T.Text(opRow, 12, 0.8)
+  opRow.label = opLabel
+  opLabel:SetPoint("TOPLEFT", 0, -3)
+  local function OpacityText(n) opLabel:SetText(("Window opacity: %d%%"):format(n)) end
+  local opSlider = T.Slider(opRow, 130, 50, 100, 5, function(n)
     FableHubDB.settings.opacity = n / 100
     UI.ApplyOpacity()
-    panel:Refresh()
+    OpacityText(n)
+  end)
+  opSlider:SetPoint("TOPLEFT", 160, -2)
+  refreshers[#refreshers + 1] = function()
+    local n = math.floor(UI.Opacity() * 100 + 0.5)
+    opSlider:SetTo(n)
+    OpacityText(n) -- (the real value: /fhub opacity allows any number)
   end
-  local minus = T.Button(L.frame, "-", 24)
-  minus:SetPoint("TOPLEFT", 150, L.y)
-  minus:SetScript("OnClick", function() SetOpacity(math.floor(UI.Opacity() * 100 + 0.5) - 5) end)
-  local plus = T.Button(L.frame, "+", 24)
-  plus:SetPoint("LEFT", minus, "RIGHT", 4, 0)
-  plus:SetScript("OnClick", function() SetOpacity(math.floor(UI.Opacity() * 100 + 0.5) + 5) end)
-  refreshers[#refreshers + 1] = function() opLabel:SetText(("Window opacity: %d%%"):format(math.floor(UI.Opacity() * 100 + 0.5))) end
-  L.y = L.y - 30
+  L:Row(opRow, 30, "Window opacity")
   L:Button("Reset window size and position", 220, function()
     if ns.ResetWindow then ns.ResetWindow() end
   end)
 
-  L:Header("Alerts in chat")
+  L:Header("Chat alerts")
   L:Option("Raid nights I haven't signed up for", "alertRaid", "A reminder when a raid night is less than 24 hours away and you haven't answered.")
-  L:Option("New craft requests I can make", "alertNewRequest")
-  L:Option("Open craft requests at login", "alertRequestLogin")
-  L:Option("My craft request is claimed or done", "alertMyRequest")
-  L:Option("Request count on the minimap button", "minimapBadge")
-  L:Option("Guild bank requests (officers)", "alertBankRequest", "A chat message when a member asks for an item from the guild bank.")
+  L:Option("New craft requests I can make", "alertNewRequest",
+    "A chat message when a guildmate asks for something one of your characters can craft.")
+  L:Option("Open craft requests at login", "alertRequestLogin",
+    "When you log in, a chat message saying how many open craft requests you can make.")
+  L:Option("My craft request is claimed or done", "alertMyRequest",
+    "A chat message when someone takes on your craft request or marks it done. It also tells you when your guild bank request is handed over or declined.")
+  L:Option("New guild bank requests", "alertBankRequest", "A chat message when a member asks for an item from the guild bank.",
+    function() return P.CanEdit("bankreq") end)
 
-  L:Header("Raids")
+  L:Header("Raids & loot")
   L:Option("Check buffs and enchants at ready checks", "readyCheckAuto", "Fills the Raids > Ready check page every time a ready check starts. Check now still works when this is off.")
-
-  L:Header("Loot")
   L:Option("Prio lists in item tooltips", "lootTooltip", "Adds the prio list, wishlist and who already has the item to item tooltips. Turn it off if another addon (such as Gargul) already shows them.")
   L:Option("Show roll popups", "rollPopup", "When an officer starts a roll, a small window shows the item with Main spec, Off spec and Pass buttons. Turn it off if you use another addon's roll window (such as Gargul's). Typing /roll always works. /fhub testroll shows a sample to drag into place.")
 
@@ -142,22 +207,17 @@ ns.RegisterPanel("settings", "Settings", "Interface\\Icons\\Trade_Engineering", 
 
   ------------------------------------------------------------------------
   local R = Column()
-  R:Header("Officers")
-  local rankBtn = R:Button("Officer ranks", 220, function(self)
-    if not P.IsGuildMaster() then return end
-    local names, n = P.RankNames()
-    local items = {}
-    for i = 0, n - 1 do
-      items[#items + 1] = { text = "Up to " .. (names[i] or ("Rank " .. (i + 1))), checked = P.OfficerRank() == i,
-                            onClick = function() P.SetOfficerRank(i); panel:Refresh() end }
-    end
-    T.Menu(self, items, 200)
-  end)
-  local rankNote = R:Note()
-  R:Button("Feature permissions", 220, function() UI.ShowPanel("permissions") end)
-  local lootToggle = R:Option("Announce awarded loot in raid chat", "lootAnnounce")
-  local awardToggle = R:Option("Award window when I'm master looter", "awardWindow",
-    "Opens FableHub's award window when you loot as master looter, with rolls, prio lists and attendance. Turn it off if your guild hands out loot with another addon, such as Gargul. Loot history is still recorded either way.")
+  R:Header("Officer tools")
+  R:Button("Officer settings", 220, function() if P.CanEdit() then UI.ShowPanel("permissions") end end,
+    "Which guild ranks are officers, and which ranks may use each officer feature. Only the Guild Master can change these; other officers can look.",
+    Officer)
+  local rankInfo = R:Note(function() return not P.CanEdit() end)
+  R:Option("Announce awarded loot in raid chat", "lootAnnounce",
+    "When you award an item, FableHub says who got it in raid chat (party chat in a party), with their prio or wishlist place.",
+    LootOfficer)
+  R:Option("Award window when I'm master looter", "awardWindow",
+    "Opens FableHub's award window when you loot as master looter, with rolls, prio lists and attendance. Turn it off if your guild hands out loot with another addon, such as Gargul. Loot history is still recorded either way.",
+    LootOfficer)
   local rollBtn = R:Button("Roll length", 220, function(self)
     if not P.CanEdit("loot") then return end
     local items = {}
@@ -166,18 +226,22 @@ ns.RegisterPanel("settings", "Settings", "Interface\\Icons\\Trade_Engineering", 
                             onClick = function() ns.Rolls.SetLength(s); panel:Refresh() end }
     end
     T.Menu(self, items, 160)
-  end)
-  -- officers only (hidden for everyone else; see panel:Refresh)
-  local changeLogBtn = R:Button("Change log", 220, function()
+  end, nil, LootOfficer)
+  R:Button("Change log", 220, function()
     if P.CanEdit() and ns.ChangeLog then ns.ChangeLog.Show() end
-  end)
+  end, nil, Officer)
 
-  R:Header("Data")
+  R:Header("Data & troubleshooting")
   R:Button("Sync with guild now", 220, function() if ns.ForceSync then ns.ForceSync() end end)
   R:Button("Rescan my character", 220, function()
     if ns.ScanAll then ns.ScanAll(true) end
     ns.Print("Rescanned your character.")
   end)
+  -- the same as typing /fhub bug (Core/Diag.lua)
+  R:Button("Report a problem", 220, function()
+    local bug = ns.SlashHandlers and ns.SlashHandlers.bug
+    if bug then bug("") end
+  end, "Opens a short report about your game and FableHub (version, recent errors, what's been sent and received) to copy into Discord. The same as typing /fhub bug.")
   local confirmUntil = 0
   local clearBtn
   clearBtn = R:Button("Clear stored guild data", 220, function()
@@ -191,23 +255,26 @@ ns.RegisterPanel("settings", "Settings", "Interface\\Icons\\Trade_Engineering", 
     SlashCmdList.FABLEHUB("reset")
     panel:Refresh()
   end)
+  local version = R:Note()
   -- Developer tools: only built on a developer account (ns.IsDeveloper)
   if ns.IsDeveloper() then
     R:Header("Developer")
     R:Toggle("Test officer mode (this computer only)", function() return P.TestMode() end, function(v)
       FableHubDB.settings.testOfficer = v and true or nil
-      ns.Fire("PLANS_CHANGED")
+      ns.Fire("PERMS_CHANGED")
       UI.QueueRefresh()
     end, "FableHub treats you as an officer so you can try officer features. Guildmates ignore anything you post as an officer unless your real rank is one.")
     R:Toggle("Debug messages", function() return FableHubDB.settings.debug and true or false end,
-      function(v) FableHubDB.settings.debug = v and true or nil end)
+      function(v) FableHubDB.settings.debug = v and true or nil end,
+      "Prints FableHub's behind-the-scenes messages in chat, for tracking down problems. It gets chatty.")
   end
-  local version = R:Note()
+
+  panel._columns = { L, R } -- (for the tests)
 
   local function Arrange()
     local w = panel:GetWidth() or 0
     if w <= 0 then return end
-    local lh, rh = -L.y + 4, -R.y + 4
+    local lh, rh = L.height or 10, R.height or 10
     L.frame:SetHeight(lh); R.frame:SetHeight(rh)
     L.frame:ClearAllPoints(); L.frame:SetPoint("TOPLEFT", body, "TOPLEFT", 0, 0)
     R.frame:ClearAllPoints()
@@ -223,21 +290,15 @@ ns.RegisterPanel("settings", "Settings", "Interface\\Icons\\Trade_Engineering", 
   panel:SetScript("OnSizeChanged", Arrange)
 
   function panel:Refresh()
-    UI.SetHint("Settings are saved for your whole account. Officer ranks and loot announcements only matter for officers.")
+    UI.SetHint("Settings are saved for your whole account. Hover a switch for what it does.")
     for _, f in ipairs(refreshers) do f() end
     local names = P.RankNames()
-    local rankName = names[P.OfficerRank()] or ("Rank " .. (P.OfficerRank() + 1))
-    rankBtn:SetText("Officer ranks: up to " .. rankName)
-    rankBtn:SetAlpha(P.IsGuildMaster() and 1 or 0.5)
-    rankNote:SetText(P.IsGuildMaster() and "You're the Guild Master, so you choose this."
-      or "Only the Guild Master can change this.")
-    lootToggle:SetAlpha(P.CanEdit() and 1 or 0.5)
-    awardToggle:SetAlpha(P.CanEdit("loot") and 1 or 0.5)
+    rankInfo:SetText("Officer ranks: up to " .. (names[P.OfficerRank()] or ("Rank " .. (P.OfficerRank() + 1))))
     rollBtn:SetText(("Roll length: %d seconds"):format(ns.Rolls.Length()))
-    rollBtn:SetAlpha(P.CanEdit("loot") and 1 or 0.5)
-    changeLogBtn:SetShown(P.CanEdit())
     if ns.Now() > confirmUntil then clearBtn:SetText("Clear stored guild data") end
     version:SetText(("FableHub %s%s"):format(ns.VERSION or "", P.CanEdit() and "  ·  you're an officer" or ""))
+    L:Layout()
+    R:Layout()
     Arrange()
   end
 end, "titlebar")

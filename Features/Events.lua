@@ -11,7 +11,7 @@
 -- attendance[occId] = { min = { [key] = minutes }, ov = { [key] = { v, ts, by } }, ts }
 
 local _, ns = ...
-local Enc, P = ns.Encode, ns.Plans
+local Enc, P = ns.Encode, ns.Perms
 local E = {}
 ns.Events = E
 
@@ -138,6 +138,18 @@ function E.MySignup(occId)
   for key, s in pairs(mine) do
     if FableHubDB.chars[key] and s.status ~= "R" then return s, key end
   end
+end
+
+-- the role a character most likely plays, offered when signing up: from their
+-- talents (the tree they spent most in), else a guess from their class
+function E.GuessRole(key)
+  local rec = key == ns.MyKey() and ns.MyRecord() or ns.MemberRecord(key)
+  local r = ns.roster[key]
+  local classFile = (rec and rec.class) or (r and r.class)
+  if not classFile then return nil end
+  local spec = rec and rec.spec
+  local trees = ns.TREE_ROLES[classFile]
+  return (spec and trees and trees[spec.tree]) or ns.DEFAULT_ROLE[classFile]
 end
 
 local function EncodeSignup(occId, signer, s)

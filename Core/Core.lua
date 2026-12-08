@@ -2,7 +2,7 @@
 -- Core: namespace, saved data, events, shared helpers.
 
 local ADDON, ns = ...
-ns.VERSION = "0.32.0"
+ns.VERSION = "0.33.0"
 -- The sync format. Clients only take records, hashes and deltas from members
 -- on the same protocol; any future change to the wire format bumps it.
 ns.PROTOCOL = 2
@@ -13,6 +13,8 @@ ns.DATA_EPOCH = 3 -- 1 = Forever beta, 2 = launch (Nov 4, 2026), 3 = launch, 0.2
 -- Test suite only: the real client always defines WOW_PROJECT_ID, so in game
 -- nothing can change the data era from outside FableHub
 if FABLEHUB_TEST_EPOCH and not WOW_PROJECT_ID then ns.DATA_EPOCH = FABLEHUB_TEST_EPOCH end
+-- the level cap (raid night sign-up lists show members at this level)
+ns.MAX_LEVEL = 60
 
 ------------------------------------------------------------------------
 -- Small callback bus so the UI can react to data changes
@@ -391,6 +393,15 @@ local DB_VERSION = 2
 
 local STALE_GUILD = 90 * 86400 -- forget a guild's data after 90 days without visiting it
 
+-- Data of features since removed, dropped from a guild table (every load:
+-- there's nothing left to do after the first). Raid plans (up to 0.32):
+-- g.plans, and their "plans" entry in the feature permissions.
+local function DropRemoved(g)
+  if type(g) ~= "table" then return end
+  g.plans = nil
+  if type(g.perms) == "table" then g.perms.plans = nil end
+end
+
 local function InitDB()
   FableHubDB = FableHubDB or {}
   local db = FableHubDB
@@ -420,6 +431,10 @@ local function InitDB()
     if not g.lastSeen then g.lastSeen = now
     elseif now - g.lastSeen > STALE_GUILD then db.guilds[gk] = nil end
   end
+  for _, g in pairs(db.guilds) do DropRemoved(g) end
+  -- leftovers from removed pages: the Raid plans page's last plan, the
+  -- Craftsman's Writs filters
+  db.settings.lastPlan, db.settings.writsMineOnly, db.settings.writsGuildOnly = nil, nil, nil
 end
 
 function ns.GuildKey()
@@ -481,6 +496,7 @@ function ns.GuildDB()
     if ns.Migrate then
       local ok, err = pcall(ns.Migrate.Guild, g, gk)
       if not ok then ns.ReportError("moving guild data: " .. tostring(err)) end
+      DropRemoved(g) -- (the old table's permissions may name removed features)
     end
     CheckPartials(g)
     CheckOwners(g)
@@ -727,8 +743,6 @@ ns.OPTION_DEFAULTS = {
   alertBankRequest = true,   -- officers: chat message when someone requests a guild bank item
   homeTips = true,           -- "Getting started" card on Home while there's setup left to do
   sharePlayed = false,       -- share your /played time with the guild (Settings > Privacy)
-  writsMineOnly = false,     -- Craftsman's Writs page: only the writs you hold
-  writsGuildOnly = false,    -- Craftsman's Writs page: only items a guildmate can craft
 }
 function ns.Option(key)
   local s = FableHubDB and FableHubDB.settings
@@ -849,7 +863,7 @@ SlashCmdList.FABLEHUB = function(msg)
     ns.Print(FableHubDB.settings.testOfficer
       and "Test officer mode ON. FableHub treats you as an officer on this computer only. Type /fhub testofficer again to turn it off."
       or "Test officer mode OFF.")
-    ns.Fire("PLANS_CHANGED")
+    ns.Fire("PERMS_CHANGED")
   elseif msg == "minimap" then
     if ns.ToggleMinimapButton then ns.ToggleMinimapButton() end
   elseif msg == "resetwindow" then

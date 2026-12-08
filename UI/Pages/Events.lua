@@ -1,7 +1,7 @@
 -- Raid nights tab: upcoming and past raid nights, sign-ups, attendance.
 
 local _, ns = ...
-local UI, T, P, E = ns.UI, ns.Theme, ns.Plans, ns.Events
+local UI, T, P, E = ns.UI, ns.Theme, ns.Perms, ns.Events
 
 local STATUS_COLORS = {
   A = { 0.4, 0.85, 0.5 }, L = { 0.95, 0.78, 0.35 }, T = { 0.65, 0.7, 1 }, D = { 0.9, 0.4, 0.4 },
@@ -15,6 +15,9 @@ local function RoleTag(role)
   if not role then return "" end
   return UI.Dim(ns.ROLE_NAMES[role] or role, 0.7)
 end
+
+-- the Raids section of the sidebar: Raid nights and Ready check
+ns.RegisterNavGroup("raidgroup", "Raids", "Interface\\Icons\\INV_Misc_Head_Dragon_01", { "events", "readycheck" })
 
 local WEEKDAYS = { { 2, "Mon" }, { 3, "Tue" }, { 4, "Wed" }, { 5, "Thu" }, { 6, "Fri" }, { 7, "Sat" }, { 1, "Sun" } }
 
@@ -73,7 +76,6 @@ ns.RegisterPanel("events", "Raid nights", nil, function(panel)
   local deleteBtn = T.Button(detail, "Delete", 60, 22)
   deleteBtn:SetPoint("RIGHT", skipBtn, "LEFT", -4, 0)
   local copyBtn = T.Button(detail, "Copy", 56, 22)
-  local planBtn = T.Button(detail, "Raid plan", 80, 22)
   title:SetJustifyH("LEFT")
   title:SetWordWrap(false)
   sub:SetPoint("RIGHT", detail, "RIGHT", 0, 0)
@@ -169,8 +171,7 @@ ns.RegisterPanel("events", "Raid nights", nil, function(panel)
   -- the night's title gives way to the officer buttons, which wrap if needed
   local head = UI.Toolbar(detail, { owner = panel })
   head:Add(title, { grow = true, min = 100 })
-  head:Add(planBtn, { right = true, gap = 8 })
-  head:Add(copyBtn, { gap = 4 })
+  head:Add(copyBtn, { right = true, gap = 8 })
   head:Add(deleteBtn, { gap = 4 })
   head:Add(skipBtn, { gap = 4 })
   head:Add(editBtn, { gap = 4 })
@@ -504,26 +505,6 @@ ns.RegisterPanel("events", "Raid nights", nil, function(panel)
   end)
   copyBtn:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
-  -- open this night's raid plan, or make one from its sign-ups
-  planBtn:SetScript("OnClick", function()
-    if not selectedOcc then return end
-    local plan = P.ForNight(selectedOcc)[1] or P.FromNight(selectedOcc)
-    if plan then
-      P.openPlan = plan.id
-      UI.ShowPanel("raids")
-    end
-  end)
-  planBtn:SetScript("OnEnter", function(self)
-    local has = selectedOcc and P.ForNight(selectedOcc)[1]
-    GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
-    GameTooltip:AddLine(has and "Open this night's raid plan" or "Make a raid plan from this night")
-    GameTooltip:AddLine(has and ("Opens \"" .. has.name .. "\" in Raid plans.")
-      or "Accepted and Late sign-ups become the plan's member list (Tentative listed apart), with the character and role each person signed up with. Arrange the groups in Raid plans.",
-      0.8, 0.8, 0.8, true)
-    GameTooltip:Show()
-  end)
-  planBtn:SetScript("OnLeave", function() GameTooltip:Hide() end)
-
   saveBtn:SetScript("OnClick", function()
     for _, b in ipairs({ dayBox, timeBox, durBox, raidBox }) do if b:HasFocus() then b:ClearFocus() end end
     local anchors = {}
@@ -721,10 +702,6 @@ ns.RegisterPanel("events", "Raid nights", nil, function(panel)
     deleteBtn:SetShown(canEdit)
     skipBtn:SetShown(canEdit and ev.weekly and not past)
     copyBtn:SetShown(canEdit)
-    planBtn:SetShown(P.CanEdit("plans") and not past)
-    local hasPlan = P.ForNight(occ.id)[1] ~= nil
-    planBtn:SetText(hasPlan and "Raid plan" or "Make raid plan")
-    planBtn:SetWidth(hasPlan and 80 or 112)
     head:Layout()
     local extra = head.h - 22 -- header wrapped onto more rows
 
@@ -734,8 +711,7 @@ ns.RegisterPanel("events", "Raid nights", nil, function(panel)
     if not past then
       myChar = (mine and mine.char) or myChar or ns.MyKey()
       if not myRole or not mine then
-        local d = P.Describe(nil, myChar)
-        myRole = (mine and mine.role) or d.role
+        myRole = (mine and mine.role) or E.GuessRole(myChar)
       end
       for st, b in pairs(statusBtns) do b:SetSelected(mine and mine.status == st) end
       charBtn:SetText(ns.Icons.Class(ClassOf(myChar), 14) .. " " .. ns.ShortName(myChar))

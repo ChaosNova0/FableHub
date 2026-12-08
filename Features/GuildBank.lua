@@ -29,7 +29,7 @@
 -- Messages: t tab contents, l log, g gold, p permissions, q request, d digest.
 
 local _, ns = ...
-local Enc, P = ns.Encode, ns.Plans
+local Enc, P = ns.Encode, ns.Perms
 local B = {}
 ns.GuildBank = B
 

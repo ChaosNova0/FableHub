@@ -194,7 +194,7 @@ function D.Report()
   local uname, urealm = UnitFullName("player")
   add("Character (game): %s-%s", tostring(uname), tostring(urealm or ns.MyRealm()))
   add("Character (roster): %s%s", tostring(ns.MyKey()), ns._myKeyConfirmed and "" or " (not matched to the roster yet)")
-  local P = ns.Plans
+  local P = ns.Perms
   local myRank = P and P.RankIndex(ns.MyKey())
   -- (judged by the real rank; the report gets pasted in Discord, so it never
   -- says whether this is a developer account)

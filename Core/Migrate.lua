@@ -69,11 +69,12 @@
 --       earlier time), knownRoster (both, so nobody shows as newly joined)
 --       activity (both, no duplicates, the newest A.MAX within A.KEEP),
 --       activitySeen (both, the later time)
---       plans, events, announcements, requests, loot, rhLinks, alts, bank
+--       events, announcements, requests, loot, rhLinks, alts, bank
 --       tabs, logs, gold, permissions and requests: per id the newer ts wins
 --       (a tie keeps the new table's)
 --       perms (+ permsTs, permsBy), officerRank (+ Ts, By), tmb: whole, when
---       the old one is newer
+--       the old one is newer (permissions for features since removed are
+--       then dropped, Core.lua DropRemoved)
 --       signups (per person, the newer ts), attendance (minutes: the larger;
 --       officers' corrections: the newer ts)
 --       manual (per slot, the newer ts; the oldest format, keyed by member
@@ -349,14 +350,6 @@ end
 -- key fields of each kind of item
 local function FixBy(e, T) e.by = Val(e.by, T) end
 local FIX = {
-  plans = function(p, T)
-    p.author = Val(p.author, T)
-    if Tbl(p.slots) then
-      for i, k in pairs(p.slots) do p.slots[i] = Val(k, T) end
-    end
-    if Tbl(p.roles) then p.roles = KeyMap(p.roles, T) end
-    if Tbl(p.extras) then p.extras = KeyMap(p.extras, T) end
-  end,
   events = function(e, T) e.author = Val(e.author, T) end,
   announcements = FixBy,
   requests = function(r, T) r.by, r.claimer = Val(r.by, T), Val(r.claimer, T) end,
@@ -574,7 +567,7 @@ local function Merge(g, old, T)
   end
   for k in pairs(KeyMap(old.knownRoster, T)) do Field(g, "knownRoster")[k] = true end
   MergeActivity(g, old, T)
-  for _, f in ipairs({ "plans", "events", "announcements", "requests", "loot", "rhLinks" }) do
+  for _, f in ipairs({ "events", "announcements", "requests", "loot", "rhLinks" }) do
     if Tbl(old[f]) then ById(Field(g, f), old[f], T, FIX[f], false) end
   end
   Group(g, old, "perms", "permsTs", "permsBy", T)

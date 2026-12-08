@@ -4,7 +4,7 @@
 -- g.announcements[id] = { id, by, text, created, ts, pinned, deleted }
 
 local _, ns = ...
-local Enc, P = ns.Encode, ns.Plans
+local Enc, P = ns.Encode, ns.Perms
 local A = {}
 ns.Announce = A
 

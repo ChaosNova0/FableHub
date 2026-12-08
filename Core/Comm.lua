@@ -21,6 +21,9 @@
 --   y  done       the relay queued everything for that x (whisper)
 --   E  summaries  (0.25+) records without their recipes, sent ahead of the F
 --                 records in a catch-up answer (see Enc.EncodeSummaryBatch)
+-- Features add their own types (ns.CommHandlers, described in each feature's
+-- file). A type nobody handles is dropped quietly (Dispatch). P was raid plans
+-- up to 0.32 and is retired: older clients still send it, so it isn't reused.
 --
 -- Group channel (raid / party): only roll popups (o, see Rolls.lua), one part
 -- each, sent with ns.SendGroup and handled by ns.GroupHandlers. They never reach
@@ -70,7 +73,7 @@ local nextId = math.random(0, 1295)
 local queuedCount = 0    -- messages queued so far (tells whether a catch-up request got an answer)
 -- Catch-up requests ("what I already have" digests), by message type:
 --   D records, Y raid sign-ups, K loot, G alts, J announcements, U craft
---   requests, Q plans, d guild bank requests
+--   requests, Q officer settings (Permissions.lua), d guild bank requests
 local DIGESTS = { D = true, Y = true, K = true, G = true, J = true, U = true, Q = true, d = true }
 local digestSentAt = {}  -- [digest type] = GetTime() our own digest of that type was last queued / went out
 local lastDigestAt = -1e9 -- the latest of those (any type)
@@ -837,13 +840,13 @@ end
 ns.IsLooseSender = IsLoose
 
 -- officer-only data: the author must be an officer (with `feature`: allowed to
--- use that feature, see Plans.lua), and it must come from the author or be
+-- use that feature, see Permissions.lua), and it must come from the author or be
 -- passed on by an officer or someone with that feature (members can't pass it on)
 -- (with a feature, whoever passes it on must be allowed to use that feature
 -- too: an officer the Guild Master took a feature away from can't pass on that
 -- feature's data under someone else's name)
 function ns.OfficerSent(sender, author, feature)
-  local P = ns.Plans
+  local P = ns.Perms
   if IsLoose(sender) then return false end
   if not author or author == "" or not P.IsOfficer(author, feature) then return false end
   return sender == author or P.IsOfficer(sender, feature)
@@ -854,7 +857,7 @@ end
 -- members only fill gaps. A sender matched only by first name never counts.
 function ns.FirstHand(sender, actor, feature)
   if IsLoose(sender) then return false end
-  return sender == actor or ns.Plans.IsOfficer(sender, feature)
+  return sender == actor or ns.Perms.IsOfficer(sender, feature)
 end
 
 -- timestamps more than 5 minutes ahead of the server clock are refused, so a
@@ -866,7 +869,7 @@ end
 -- the online officer (by real guild rank, not test mode) who answers catch-up
 -- requests for officer-only data: newest FableHub version, then alphabetical
 local function RealOfficer(key)
-  local P = ns.Plans
+  local P = ns.Perms
   local idx = P.RankIndex(key)
   return idx ~= nil and idx <= P.OfficerRank()
 end
@@ -875,8 +878,8 @@ ns.RealOfficer = RealOfficer
 -- allowed `feature` by real guild rank (an officer, without a feature)
 local function RealAllowed(key, feature)
   if feature == nil then return RealOfficer(key) end
-  local idx = ns.Plans.RankIndex(key)
-  return idx ~= nil and ns.Plans.RankAllowed(feature, idx)
+  local idx = ns.Perms.RankIndex(key)
+  return idx ~= nil and ns.Perms.RankAllowed(feature, idx)
 end
 
 -- With a feature, the relay is chosen among members allowed that feature, so
@@ -1003,7 +1006,7 @@ end
 
 function ns.RelayGate(sender, digestType, replay)
   if type(sender) ~= "string" or IsLoose(sender) then return false end
-  if ns.Plans and ns.Plans.IsOfficer(sender) then
+  if ns.Perms and ns.Perms.IsOfficer(sender) then
     -- (an officer who is also our relay: still answering our catch-up)
     if CatchUpOpen(digestType, sender) and ns.IsMyRelay(sender, digestType) then relayAnsweredAt[digestType] = GetTime() end
     return true
@@ -1406,7 +1409,7 @@ ns.ReassertMine = ReassertMine
 -- everyone's records or a digest with a future time could make every client
 -- re-send its record every 20 seconds)
 local function ReassertFor(sender, theirTs)
-  local trusted = not IsLoose(sender) and (ns.IsMyRelay(sender, "D") or ns.Plans.IsOfficer(sender))
+  local trusted = not IsLoose(sender) and (ns.IsMyRelay(sender, "D") or ns.Perms.IsOfficer(sender))
   local now = GetTime()
   if reassertFrom[sender] and now - reassertFrom[sender] < (trusted and 60 or 300) then return end
   reassertFrom[sender] = now
@@ -1540,7 +1543,7 @@ end
 -- whole record from any guild member by their exact name (not one of our
 -- relays), checked against that checksum and dropped when it differs.
 local function IsOfficerSender(sender)
-  return not IsLoose(sender) and ns.Plans ~= nil and ns.Plans.IsOfficer(sender) == true
+  return not IsLoose(sender) and ns.Perms ~= nil and ns.Perms.IsOfficer(sender) == true
 end
 local function CatchupAccepts(sender, key, ts)
   local C = ns.Catchup
@@ -1748,7 +1751,7 @@ function ns.SummariesHeard() return summariesHeard end
 -- Size limits: most messages fit in a few parts; only these can be big.
 -- Anything longer is dropped, so nobody can make everyone buffer ~100 KB.
 local MAX_PARTS = { F = MAX_RECORD_PARTS, E = 16, T = 8, D = 2, s = 80, x = 40, y = 1,
-                    B = 400, Y = 120, A = 30, P = 30, Q = 40, d = 40, t = 30, l = 30, I = 12, G = 12, K = 12 }
+                    B = 400, Y = 120, A = 30, Q = 40, d = 40, t = 30, l = 30, I = 12, G = 12, K = 12 }
 local DEFAULT_PARTS = 8
 local MAX_BUFFERS = 16 -- half-received messages per sender
 local BUFFER_MAX = 900 -- a half-received message is dropped this long after its first part (or its restart)
@@ -1944,6 +1947,10 @@ function ns.OnAddonMessage(prefix, text, channel, sender)
   part, total = tonumber(part), tonumber(total)
   if total == 1 then return Dispatch(sender, msgType, payload, nil, channel, loose) end
   if total > (MAX_PARTS[msgType] or DEFAULT_PARTS) or part < 1 or part > total then return end
+  -- a type nobody here handles (such as P, raid plans from 0.32 clients) isn't
+  -- worth a buffer: Dispatch would drop it once complete anyway
+  if not ns.CommHandlers[msgType] and not (msgType == "H" or msgType == "R" or msgType == "W" or msgType == "F"
+     or msgType == "E" or msgType == "T" or CATCHUP_TYPES[msgType] ~= nil) then return end
 
   -- (a sender matched only by first name gets buffers of their own, so their
   -- parts never mix into the real member's message)

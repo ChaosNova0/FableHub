@@ -2,9 +2,9 @@
 
 **Guild management for WoW: Forever, built for the guild *Fable OCE*.**
 
-![Version](https://img.shields.io/badge/version-0.32.0-c9a26b) ![Client](https://img.shields.io/badge/client-WoW%3A%20Forever-555) ![Status](https://img.shields.io/badge/status-launch%20build-green) ![License](https://img.shields.io/badge/license-MIT-blue)
+![Version](https://img.shields.io/badge/version-0.33.0-c9a26b) ![Client](https://img.shields.io/badge/client-WoW%3A%20Forever-555) ![Status](https://img.shields.io/badge/status-launch%20build-green) ![License](https://img.shields.io/badge/license-MIT-blue)
 
-FableHub puts the guild's organisation in one in-game window: who's who, who can craft what, raid nights and sign-ups, raid groups, ready checks, loot priorities and the guild bank. Everything travels between guildmates over the game's hidden addon channel. There's no website, bot or account, and nothing leaves the game.
+FableHub puts the guild's organisation in one in-game window: who's who, who can craft what, raid nights and sign-ups, ready checks, loot priorities and the guild bank. Everything travels between guildmates over the game's hidden addon channel. There's no website, bot or account, and nothing leaves the game.
 
 - **[Player guide](GUIDE.md)**: a walkthrough of every page
 - **[Installation](#installation)** · **[Commands](#commands)** · **[For the Guild Master](#setting-up-for-the-guild-master)** · **[How sharing works](GUIDE.md#how-sharing-works)**
@@ -15,7 +15,7 @@ FableHub puts the guild's organisation in one in-game window: who's who, who can
 
 ### Home
 The page FableHub opens on.
-- **Raid banner** on raid days, with a soft glow, across the top: your sign-up (or buttons to sign up), your group in the night's raid plan, and what your last ready check said to bring or fix (flask, food, enchants). It shrinks to one line when you're all set and glows brighter in the last 30 minutes.
+- **Raid banner** on raid days, with a soft glow, across the top: your sign-up (or buttons to sign up) and what your last ready check said to bring or fix (flask, food, enchants). It shrinks to one line when you're all set and glows brighter in the last 30 minutes.
 - Message of the Day, officer **announcements** (pinnable), a **guild activity** feed (level and profession milestones, new rare recipes, joins and leaves), recent loot, upcoming raids with one-click sign-up, craft requests you can make, open bank requests (officers) and who's online.
 - A **Getting started** card lists any setup left for you, and disappears when it's done.
 
@@ -27,11 +27,9 @@ The page FableHub opens on.
 - **Recipes**: every guildmate's recipes, searchable by recipe or crafted item, in rarity colours, highest item level first. Filter by gear slot, armour type and stats (all of them, or any).
 - **Cooldowns**: transmutes, Mooncloth and the Salt Shaker next to each character, ready or with the time left. **Cooldown crafts** shows whose are ready across the guild.
 - **Craft Requests**: ask the guild for an item; members who know the recipe are told. Claim, mark done, cancel.
-- **Craftsman's Writs**: all 150 Forever writs, by profession and level, with the item each one asks for, who to hand them in to and which guildmates can craft each item. Writs you hold are marked, with a shopping list and a Search AH button at the auction house.
 
 ### Raids
 - **Raid nights**: one-off or weekly, in everyone's own time zone, with sign-ups (Accepted, Late, Tentative, Declined), roles and notes. Attendance is recorded automatically. Officers can import sign-ups from **Raid-Helper** (Discord).
-- **Raid plans**: drag-and-drop groups with party and raid buff coverage. **Make one straight from a raid night**: its Accepted and Late sign-ups become the member list (Tentative listed apart), with each person's character and role. People who later decline are flagged, never moved.
 - **Ready check**: flasks or elixirs, food, other consumables, class buffs, blessings and enchants for the whole raid, at every ready check.
 
 ### Loot
@@ -40,7 +38,7 @@ The page FableHub opens on.
 - An **award window** for the master looter: start a **roll** (`/roll 100` main spec, `/roll 99` off spec) with a countdown, see the rolls next to prio lists, attendance and recent loot, and award the item. **Give** hands it over through master loot (after a second click), then records and announces it once it has really left the loot window; a plain **Award** records and announces it straight away (for an item you trade). Pugs can roll and be given loot too; only guild members' awards go into loot history. Drag its bottom-right corner to resize it.
 - **Export loot history to That's My BIS**: officers copy new loot from Loot history and paste it into That's My BIS's loot import, so received items are marked there too.
 - **Pug raids:** loot history only keeps loot from a guild group, where at least half the raid or party are guild members (exactly half counts). In a pug group awards are still announced but not recorded, and loot isn't recorded automatically either. Whether it's a pug group is decided when the award window opens in a group, and stays that way while it's open (people leaving don't change it). Awarding from Loot history after the raid (outside a group) and adding an entry by hand still record.
-- A **roll popup** for everyone in the raid with FableHub: the item, a countdown, your prio or wishlist spot (or that you already have it), and **Main spec** / **Off spec** / **Pass** buttons. Once you've picked, it shows everyone's rolls as they come in (with their prio place) until the roll ends. Settings > Loot turns it off; `/fhub testroll` shows a sample to drag into place. Using another loot addon such as Gargul? Turn the award window off in Settings > Officers; loot history is still recorded in guild raids.
+- A **roll popup** for everyone in the raid with FableHub: the item, a countdown, your prio or wishlist spot (or that you already have it), and **Main spec** / **Off spec** / **Pass** buttons. Once you've picked, it shows everyone's rolls as they come in (with their prio place) until the roll ends. Settings > Raids & loot turns it off; `/fhub testroll` shows a sample to drag into place. Using another loot addon such as Gargul? Turn the award window off in Settings > Officer tools; loot history is still recorded in guild raids.
 - An automatic **loot history**: epic loot that guild members receive in a guild raid. Loot is only recorded automatically in a raid inside a raid instance, never in a party (awards from the award window work in a party too).
 
 ### Guild Bank
@@ -49,7 +47,7 @@ The page FableHub opens on.
 - Members can **request items**; officers hand them over or decline.
 
 ### Settings
-Everything in one place (the cog in the title bar): alerts, minimap button, the FableHub tab on the Guild & Communities window, window opacity, sharing your time played (**Privacy**, off by default), officer ranks, and **feature permissions** (below).
+Everything in one place (the cog in the title bar), grouped into Window, Chat alerts, Raids & loot, Privacy (sharing your time played, off by default), Officer tools and Data & troubleshooting (including **Report a problem**). You only see the options your rank can use, and every option explains itself on hover. Officer ranks and **feature permissions** share one **Officer settings** page (below).
 
 Officers also get a **Change log**: the last 20 officer actions their FableHub has seen (permission and officer rank changes, raid nights, attendance fixes, That's My BIS imports, loot priority edits, removed loot, announcements, alt links set by hand, and bank requests handed over or declined), with who did it and when. It needs no extra addon messages, and changes made while you were offline show up once catch-up brings them in.
 
@@ -94,14 +92,13 @@ FableHub is useful once a few guildmates have it, and more so once an officer do
 
 ## Setting up (for the Guild Master)
 
-1. **Officer ranks**: cog → Officers → *Officer ranks*. Ranks up to the one you pick are officers.
-2. **Feature permissions** (optional): cog → Officers → *Feature permissions*. A grid of features and ranks where you tick who may use what:
+1. **Officer ranks**: cog → Officer tools → *Officer settings* → *Officer ranks*. Ranks up to the one you pick are officers.
+2. **Feature permissions** (optional): on the same Officer settings page, a grid of features and ranks where you tick who may use what:
 
    | Feature | Covers |
    |---|---|
    | Announcements | post, pin, delete |
    | Raid nights | create, edit, cancel; change anyone's sign-up; attendance; Raid-Helper import |
-   | Raid plans | create, edit, share |
    | Loot | That's My BIS import, prio edits, award window, loot history |
    | Alts | link or unlink anyone's characters |
    | Bank requests | hand over or decline, officer alerts |

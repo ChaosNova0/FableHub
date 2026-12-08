@@ -6,7 +6,7 @@ local UI = ns.UI
 ns.RegisterNavGroup("rostergroup", "Roster", "Interface\\Icons\\INV_Misc_GroupLooking", { "roster", "alts" })
 
 ns.RegisterPanel("alts", "Alts", nil, function(panel)
-  local T, A, P = ns.Theme, ns.Alts, ns.Plans
+  local T, A, P = ns.Theme, ns.Alts, ns.Perms
   local filterText = ""
   local collapsed = {}          -- groups the viewer closed (open by default)
   local showSingles = false     -- "Not linked" section, closed by default
