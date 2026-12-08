@@ -1,23 +1,14 @@
-# FableHub 0.33.0
+# FableHub 0.33.1
 
 ### Install
 1. Close the game, then delete your old `Interface\AddOns\FableHub` folder.
 2. Unzip so that `Interface\AddOns\FableHub\FableHub.toc` exists.
 3. Your settings and guild data are kept.
 
-It syncs with 0.32.x as normal. Officers, please update first: until you do, your FableHub may send raid plans to updated guildmates, who ignore them.
+It syncs with 0.32.x and 0.33.0, but please everyone update: older versions share guild bank tabs with the whole guild.
 
-### Removed
-- **Raid plans** are gone, along with the Raid plan button on raid nights and the "Your group" box in Home's raid banner. Saved plans are deleted the first time 0.33 loads.
-- **Craftsman's Writs** is gone from the Professions section.
-
-### New: a tidier Settings page
-- Options are grouped into Window, Chat alerts, Raids & loot, Privacy, Officer tools, and Data & troubleshooting.
-- You only see the options you can use. Officer options no longer show greyed out to members, who see which ranks are officers instead.
-- Every option explains itself when you hover over it.
-- Window opacity is now a slider. The mouse wheel works on it too.
-- **Report a problem** builds the same report as `/fhub bug`, ready to copy into Discord.
-- Officer ranks and feature permissions are now on one **Officer settings** page.
-
-### Fixed
-- Announcing awarded loot in raid chat now needs the Loot permission, like the award window.
+### Fixed: guild bank tabs you can see weren't showing
+- Guild Bank > Contents now shows every tab the game lets you see when you open the guild bank, and shares it with guildmates of your rank and the ranks above.
+- FableHub used to trust the Guild Master's copy of who may see each tab, and on Forever that copy can come out wrong. Now what your own game shows you counts first, and a copy that looks wrong is ignored.
+- Bank tabs and their logs are now only sent privately to people allowed to see them. The guild's gold is still shared with everyone.
+- After updating, the Contents page may be empty until someone opens the guild bank again.

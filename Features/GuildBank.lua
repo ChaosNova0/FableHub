@@ -5,18 +5,69 @@
 -- open it, and shares it. The game's own tab permissions decide who gets what:
 --   * the Guild Master's FableHub reads which ranks may view each tab (only the
 --     Guild Master's client can read that for every rank) and shares the map;
---   * tabs every rank may view go to the whole guild;
---   * restricted tabs are sent privately (addon whisper) only to members whose
---     rank may view them, and nobody else's addon ever receives them.
+--   * tabs and their logs (1-8) are only ever sent privately (addon whisper),
+--     one copy to each online FableHub user whose rank may view the tab, so
+--     nobody else's addon ever receives them. Only the gold log (tab 0) and the
+--     gold go to the whole guild. A newer copy of a tab waiting to go to a
+--     member replaces the older one, so at most one copy of each tab and log
+--     per member waits in the send queue (the queue's throttle paces them).
 -- Until the Guild Master has opened the bank once with FableHub, restricted-ness
 -- is unknown, so tabs only go to members of the same rank or higher than the
--- person who read them.
+-- person who read them. A map that looks like a failed read counts as unknown
+-- too (see MapLooksBroken).
+--
+-- Who may view a tab, for a given rank, is decided from things nobody else can
+-- fake, in this order (RankMayView):
+--   1. the Guild Master (rank 0) views everything; tab 0 (gold log) is everyone's.
+--   2. what the game showed one of our own characters of that rank at the
+--      banker (GetGuildBankTabInfo), remembered in g.bank.seen (this computer
+--      only, never sent). Yes and no both count only while they're newer than
+--      the Guild Master's map (a map change after our visit, a tab opened up
+--      or closed off, wins until that rank visits again) and no older than
+--      B.SEEN_MAX_AGE (a week: the Guild Master may have changed the tab
+--      since, and with no working map we'd never hear of it).
+--      Only recorded when the roster and the game agree on our rank (a
+--      promotion the roster hasn't caught up with yet records nothing).
+--   3. the Guild Master's map.
+--   4. no map: unknown, so each copy decides for itself (below).
+-- Every copy (each tab and each log separately) keeps `rank`: the guild rank
+-- of whoever read it at the banker, worked out by us when it reached us (or
+-- ours, for our own read; a read of ours that finds the same contents makes
+-- the copy we hold ours). It's never sent and never taken from a message.
+-- A read of ours made before the roster loaded has no rank yet: it's kept
+-- but not sent, and once the roster says our rank (and the game agrees) a
+-- read from the last B.OWN_READ_CLAIM seconds gets it and goes out. Older
+-- ones are left to be dropped.
+-- One copy never decides anything for another copy (a log never unlocks its
+-- tab, or the other way round).
+--   * we keep and show a copy (MayHold) if our rank may view the tab, or, when
+--     1-3 don't say, if it was read by our rank or a lower one.
+--   * we send a copy (ShouldSend) only if we may hold it and the receiver's
+--     rank may view the tab, or, when 1-3 don't say, if the receiver is the
+--     same rank or higher than the copy's reader.
+--   * we take a received copy only if its reader is a guild member whose rank
+--     may view the tab (with no map: anyone), and we may hold it. It doesn't
+--     replace a copy read by a higher rank unless the new reader's rank is
+--     known to view the tab (so made-up contents from a lower rank can't push
+--     out a real read).
+--   * copies this character may not hold (say an officer alt's, on a
+--     low-rank character of the same account) are dropped once our rank is
+--     known, and whenever the map or our rank changes.
+--   * the Guild Master's map is only taken straight from the Guild Master
+--     (sender and author the same, never passed on by anyone else, never a
+--     first-name-only match), and the Guild Master's own client never takes
+--     a received map in its own name. Catch-up for the map is answered only
+--     by the Guild Master's own client.
+--   * tab permissions are per rank, and a lower rank number is treated as
+--     the higher rank (rank 0 is the Guild Master).
 --
 -- g.bank = {
---   tabs  = { [tab] = { name, icon, ts, by, items = { [slot] = { id, n, s } } } },
---   logs  = { [tab] = { ts, by, entries = { { k, who, id, n, at } } } }   tab 0 = gold log
+--   tabs  = { [tab] = { name, icon, ts, by, rank, items = { [slot] = { id, n, s } } } },
+--   logs  = { [tab] = { ts, by, rank, entries = { { k, who, id, n, at } } } }   tab 0 = gold log
+--     (rank: the reader's guild rank, see above; local only, never sent)
 --   money = { v, ts, by },
 --   perm  = { ts, by, ranks, tabs, view = { [tab] = { [rankIndex] = true } } },
+--   seen  = { [tab] = { [rankIndex] = { ok = true/false, ts } } }   local only, see above
 --   requests = { [id] = { id, by, item, qty, note, status, ts, actor, created } },
 --   requestsGone = { [id] = ts of the change that handled or cancelled it },
 -- }
@@ -39,12 +90,43 @@ B.STATUS = { open = "Requested", given = "Handed over", declined = "Declined", c
 B.KEEP_DONE = 7 * 86400
 B.EXPIRE_OPEN = 30 * 86400 -- open requests nobody answered are dropped after this
 B.GONE_KEEP = B.EXPIRE_OPEN + 86400 -- cleared ids are remembered this long after they finished
+B.SEEN_MAX_AGE = 7 * 86400 -- what the game showed us at the banker counts this long
+B.OWN_READ_CLAIM = 600 -- a read of ours from before the roster loaded gets our rank this long after
+
+-- A permission map where every rank but the Guild Master has the same answer
+-- on every tab isn't trusted: it's what a failed read looks like. On Forever
+-- the Guild Master's client can read the same rank for every rank (see
+-- B.ReadPermissions), which gives all-no or all-yes for every rank alike. A
+-- guild whose ranks really all see the same tabs only loses the map (what the
+-- game shows each rank, and the rank of whoever read a copy, still decide), as
+-- does a guild with a single rank below the Guild Master. Rank and tab counts
+-- the game can't have also count as broken. Such a map is never saved, sent
+-- or taken, and one saved earlier is dropped.
+local function MapLooksBroken(p)
+  if type(p) ~= "table" or type(p.view) ~= "table" then return true end
+  local ranks, tabs = tonumber(p.ranks) or 0, tonumber(p.tabs) or 0
+  if ranks < 2 or ranks > 10 or tabs < 1 or tabs > B.MAX_TABS then return true end
+  for tab = 1, tabs do
+    local row = p.view[tab]
+    local first = (type(row) == "table" and row[1]) and true or false
+    for r = 2, ranks - 1 do
+      if ((type(row) == "table" and row[r]) and true or false) ~= first then return false end
+    end
+  end
+  return true
+end
+B.MapLooksBroken = MapLooksBroken
 
 local function G()
   local g = ns.GuildDB()
   if not g then return nil end
   g.bank = g.bank or {}
   local b = g.bank
+  -- (src: where the map came from, kept locally and never sent: "own" = the
+  -- Guild Master's own read, "gm" = received straight from the Guild Master.
+  -- A map saved by 0.33.0 or earlier has none: it may have been passed on by
+  -- an officer, so it's dropped once and refills from the Guild Master)
+  if b.perm and (MapLooksBroken(b.perm) or (b.perm.src ~= "own" and b.perm.src ~= "gm")) then b.perm = nil end
   b.tabs = b.tabs or {}
   b.logs = b.logs or {}
   b.requests = b.requests or {}
@@ -73,40 +155,68 @@ end
 ------------------------------------------------------------------------
 -- Permissions
 ------------------------------------------------------------------------
-local function MaxRank()
+-- what the game showed one of our characters of this rank at the banker:
+-- true / false while that's newer than the Guild Master's map and no older
+-- than B.SEEN_MAX_AGE, otherwise nil
+local function SeenFresh(tab, rank)
   local b = G()
-  local n = (b and b.perm and b.perm.ranks) or ((GuildControlGetNumRanks and GuildControlGetNumRanks()) or 10)
-  return n - 1
+  local s = rank ~= nil and b and b.seen and b.seen[tab] and b.seen[tab][rank]
+  if type(s) ~= "table" or type(s.ts) ~= "number" then return nil end
+  if b.perm and (b.perm.ts or 0) >= s.ts then return nil end
+  if ns.Now() - s.ts > B.SEEN_MAX_AGE then return nil end
+  return s.ok == true
 end
 
--- may this member's rank view this tab? (tab 0 = gold log: everyone)
-function B.CanView(key, tab)
-  if tab == 0 then return true end
-  local rank = P.RankIndex(key)
-  if key == ns.MyKey() and rank == nil then return true end
+-- may members of this rank view this tab? true / false, or nil if we can't
+-- know (no map, and none of our characters of that rank has been to the
+-- bank since). See the header.
+local function RankMayView(tab, rank)
   if rank == nil then return false end
-  if rank == 0 then return true end
+  if tab == 0 or rank == 0 then return true end
+  local seen = SeenFresh(tab, rank)
+  if seen ~= nil then return seen end
   local b = G()
-  local perm = b and b.perm
-  if perm and perm.view then
-    return perm.view[tab] and perm.view[tab][rank] or false
-  end
-  -- no map yet: same rank or higher than whoever read the tab
-  local t = b and b.tabs[tab]
-  if not t then return true end -- nothing stored yet: whoever sent it decided
-  local readerRank = P.RankIndex(t.by)
-  return readerRank ~= nil and rank <= readerRank
+  local view = b and b.perm and b.perm.view
+  if view then return (view[tab] and view[tab][rank]) and true or false end
+  return nil
 end
 
--- every rank may view it
-function B.IsPublic(tab)
-  if tab == 0 then return true end
-  local b = G()
-  local perm = b and b.perm
-  if not (perm and perm.view and perm.view[tab]) then return false end
-  for r = 0, MaxRank() do if not perm.view[tab][r] then return false end end
-  return true
+local function MyRank() return P.RankIndex(ns.MyKey()) end
+
+-- our rank for what we read at the banker right now: the roster's, unless the
+-- game says otherwise (just promoted or demoted, and the roster hasn't caught
+-- up), then false: record nothing from this visit. nil: no roster yet.
+local function VisitRank()
+  local mine = MyRank()
+  if mine == nil then return nil end
+  local live = GetGuildInfo and select(3, GetGuildInfo("player"))
+  if type(live) == "number" and live ~= mine then return false end
+  return mine
 end
+
+-- may this character keep and show this copy of a tab or log? (`rec.rank` is
+-- the rank of whoever read it at the banker)
+local function MayHold(tab, rec)
+  local mine = MyRank()
+  if mine == nil then return false end -- not until the roster says who we are
+  local known = RankMayView(tab, mine)
+  if known ~= nil then return known end
+  -- no map: read by our rank or a lower one
+  return type(rec) == "table" and rec.rank ~= nil and rec.rank >= mine
+end
+B.MayHold = MayHold
+
+-- may we send this copy to this member?
+local function ShouldSend(tab, rec, key)
+  if not MayHold(tab, rec) then return false end
+  local rank = P.RankIndex(key)
+  if rank == nil then return false end
+  local known = RankMayView(tab, rank)
+  if known ~= nil then return known end
+  -- no map: the same rank or higher than whoever read it
+  return rec.rank ~= nil and rank <= rec.rank
+end
+B.ShouldSend = ShouldSend
 
 local function EncodePerm(p)
   local parts = {}
@@ -143,7 +253,7 @@ function B.ReadPermissions()
   local b = G()
   if not b then return end
   if GuildControlUI and GuildControlUI.IsShown and GuildControlUI:IsShown() then return end -- don't disturb it
-  local ranks, tabs = GuildControlGetNumRanks() or 0, GetNumGuildBankTabs() or 0
+  local ranks, tabs = GuildControlGetNumRanks() or 0, math.min(GetNumGuildBankTabs() or 0, B.MAX_TABS)
   if ranks == 0 or tabs == 0 then return end
   local view = {}
   for tab = 1, tabs do view[tab] = { [0] = true } end
@@ -155,7 +265,8 @@ function B.ReadPermissions()
     end
   end
   pcall(GuildControlSetRank, 1)
-  local p = { ts = ns.Now(), by = ns.MyKey(), ranks = ranks, tabs = tabs, view = view }
+  local p = { ts = ns.Now(), by = ns.MyKey(), ranks = ranks, tabs = tabs, view = view, src = "own" }
+  if MapLooksBroken(p) then return end -- looks like a failed read (see MapLooksBroken)
   if b.perm and EncodePerm({ view = b.perm.view, ranks = b.perm.ranks, tabs = b.perm.tabs })
     == EncodePerm({ view = view, ranks = ranks, tabs = tabs }) then return end
   p.ts = math.max(p.ts, (b.perm and b.perm.ts or 0) + 1)
@@ -164,8 +275,8 @@ function B.ReadPermissions()
   B.DropUnviewable()
   -- tabs opened up to more ranks: send them to the newly allowed members now
   C_Timer.After(2, function()
-    for tab, t in pairs(b.tabs) do B.Distribute(tab, "t", B.EncodeTab(tab, t)) end
-    for tab, l in pairs(b.logs) do if tab ~= 0 then B.Distribute(tab, "l", B.EncodeLog(tab, l)) end end
+    for tab, t in pairs(b.tabs) do B.Distribute(tab, "t", t) end
+    for tab, l in pairs(b.logs) do if tab ~= 0 then B.Distribute(tab, "l", l) end end
   end)
   ns.Fire("BANK_CHANGED")
 end
@@ -173,23 +284,59 @@ end
 ns.CommHandlers.p = function(sender, payload)
   local p = DecodePerm(payload)
   if not p or P.RankIndex(p.by) ~= 0 then return end -- only the Guild Master
-  -- straight from the Guild Master, or passed on by an officer
-  if not ns.OfficerSent(sender, p.by) or not ns.TimeOK(p.ts) then return end
+  -- straight from the Guild Master: nobody else may pass it on (an officer
+  -- could otherwise make one up in the Guild Master's name), and a sender
+  -- matched only by first name doesn't count. The Guild Master's own client
+  -- only trusts its own read.
+  if sender ~= p.by or ns.IsLooseSender(sender) or p.by == ns.MyKey() then return end
+  if not ns.TimeOK(p.ts) then return end
+  if MapLooksBroken(p) then return end -- looks like a failed read (see MapLooksBroken)
   local b = G()
   if not b or (b.perm and (b.perm.ts or 0) >= p.ts) then return end
+  p.src = "gm"
   b.perm = p
   B.DropUnviewable()
   ns.Fire("BANK_CHANGED")
 end
 
--- forget tabs (and their logs) this character's rank can no longer view
+-- forget copies of tabs (and logs) this character may not hold: its rank
+-- can't view them, or (another character on this account) they were read by
+-- a higher rank. Only once the roster says what our rank is. True if any went.
 function B.DropUnviewable()
   local b = G()
-  if not b or not b.perm then return end
-  local me = ns.MyKey()
-  for tab in pairs(b.tabs) do if not B.CanView(me, tab) then b.tabs[tab] = nil end end
-  for tab in pairs(b.logs) do if tab ~= 0 and not B.CanView(me, tab) then b.logs[tab] = nil end end
+  if not b or MyRank() == nil then return false end
+  local dropped = false
+  for tab, t in pairs(b.tabs) do
+    if not MayHold(tab, t) then b.tabs[tab] = nil; dropped = true end
+  end
+  for tab, l in pairs(b.logs) do
+    if tab ~= 0 and not MayHold(tab, l) then b.logs[tab] = nil; dropped = true end
+  end
+  return dropped
 end
+
+-- reads of ours made before the roster loaded (no rank yet): once the roster
+-- and the game agree on our rank, recent ones get it and go out (see the
+-- header). Older ones are left for DropUnviewable.
+local function ClaimOwnReads()
+  local b, rank = G(), VisitRank()
+  if not b or not rank then return end
+  local me, now = ns.MyKey(), ns.Now()
+  local function Claim(tab, rec, msgType)
+    if rec.by == me and rec.rank == nil and type(rec.ts) == "number" and now - rec.ts <= B.OWN_READ_CLAIM then
+      rec.rank = rank
+      B.Distribute(tab, msgType, rec)
+    end
+  end
+  for tab, t in pairs(b.tabs) do Claim(tab, t, "t") end
+  for tab, l in pairs(b.logs) do if tab ~= 0 then Claim(tab, l, "l") end end
+end
+
+-- once our rank is known (and whenever ranks change): drop what we may not hold
+ns.On("ROSTER_CHANGED", function()
+  ClaimOwnReads()
+  if B.DropUnviewable() then ns.Fire("BANK_CHANGED") end
+end)
 
 ------------------------------------------------------------------------
 -- Encoding
@@ -272,19 +419,30 @@ end
 ------------------------------------------------------------------------
 -- Sharing (respecting tab permissions)
 ------------------------------------------------------------------------
--- send one tab's data: everyone if every rank may view it, otherwise only
--- to online FableHub users whose rank may (or just `only`, for catch-up)
-local function Distribute(tab, msgType, payload, only)
-  if B.IsPublic(tab) then
+-- one copy of a tab or log to one member (addon whisper). A newer copy of
+-- the same tab (or log) still waiting to go to them replaces the older one.
+local function Whisper(key, msgType, tab, payload)
+  if not key or key == ns.MyKey() then return end
+  ns.QueueMsg(msgType, payload, { target = key, recKey = "\2bank" .. msgType .. tab })
+end
+
+-- send one copy of a tab ("t") or log ("l"): privately to each online
+-- FableHub user we may send it to (or just `only`, for catch-up). Tabs 1-8
+-- never go on the guild channel, even ones every rank may view; only the
+-- gold log (tab 0) does. Each copy decides for itself (see the header).
+local function Distribute(tab, msgType, rec, only)
+  if type(rec) ~= "table" or not MayHold(tab, rec) then return end
+  local payload = msgType == "t" and EncodeTab(tab, rec) or EncodeLog(tab, rec)
+  if tab == 0 then
     if only then ns.SendTo(only, msgType, payload) else ns.Send(msgType, payload) end
     return
   end
   if only then
-    if B.CanView(only, tab) then ns.SendTo(only, msgType, payload) end
+    if ShouldSend(tab, rec, only) then Whisper(only, msgType, tab, payload) end
     return
   end
   for key in pairs(ns.present) do
-    if key ~= ns.MyKey() and ns.IsOnline(key) and B.CanView(key, tab) then ns.SendTo(key, msgType, payload) end
+    if key ~= ns.MyKey() and ns.IsOnline(key) and ShouldSend(tab, rec, key) then Whisper(key, msgType, tab, payload) end
   end
 end
 B.Distribute = Distribute
@@ -298,28 +456,31 @@ local function Store(kind, tab, data, sender)
   -- from the member who read it (or an officer); copies passed on by other
   -- members only fill a tab we have nothing for
   if cur and sender and not ns.FirstHand(sender, data.by) then return false end
+  -- a read by a lower rank doesn't replace one by a higher rank, unless that
+  -- lower rank is known to view the tab
+  if cur and cur.rank ~= nil and data.rank > cur.rank and RankMayView(tab, data.rank) ~= true then return false end
   into[tab] = data
   ns.Fire("BANK_CHANGED")
   return true
 end
 
--- with the Guild Master's map, both the reader and we must be allowed; without
--- it, the sender already decided who may receive it
-local function Acceptable(tab, by)
-  local b = G()
-  if not b then return false end
-  if not b.perm then return P.RankIndex(by) ~= nil end
-  return B.CanView(by, tab) and B.CanView(ns.MyKey(), tab)
+-- a received copy: its reader must be a guild member whose rank may view the
+-- tab (with no map, we can't tell: anyone), and we must be allowed to hold it.
+-- Its rank is worked out here, never taken from the message.
+local function Acceptable(tab, data)
+  data.rank = P.RankIndex(data.by)
+  if data.rank == nil or RankMayView(tab, data.rank) == false then return false end
+  return MayHold(tab, data)
 end
 
 ns.CommHandlers.t = function(sender, payload)
   local tab, t = DecodeTab(payload)
-  if tab and Acceptable(tab, t.by) then Store("tab", tab, t, sender) end
+  if tab and Acceptable(tab, t) then Store("tab", tab, t, sender) end
 end
 
 ns.CommHandlers.l = function(sender, payload)
   local tab, l = DecodeLog(payload)
-  if tab and Acceptable(tab, l.by) then Store("log", tab, l, sender) end
+  if tab and Acceptable(tab, l) then Store("log", tab, l, sender) end
 end
 
 ns.CommHandlers.g = function(sender, payload)
@@ -394,18 +555,58 @@ local function ReadLog(tab)
   return entries
 end
 
+-- the tabs the game lets this character view, remembering the game's answer
+-- (yes or no) for our rank on every tab (g.bank.seen, see the header; not
+-- while the roster and the game disagree on our rank)
 local function Viewable()
   local out = {}
   local n = GetNumGuildBankTabs and GetNumGuildBankTabs() or 0
+  local b, rank, now = G(), VisitRank(), ns.Now()
   for tab = 1, math.min(n, B.MAX_TABS) do
     local name, icon, isViewable = GetGuildBankTabInfo(tab)
     if isViewable then out[#out + 1] = { tab = tab, name = name, icon = icon } end
+    -- (no name: the tab info hasn't arrived yet, so its answer means nothing;
+    -- GUILDBANK_UPDATE_TABS asks again)
+    if b and rank and name then
+      b.seen = b.seen or {}
+      b.seen[tab] = b.seen[tab] or {}
+      b.seen[tab][rank] = { ok = isViewable and true or false, ts = now }
+    end
   end
   return out
 end
 
+local Step
+
+-- ask the game which tabs we may view, and queue those not read yet this
+-- visit (the tab info can arrive after the bank opens: GUILDBANK_UPDATE_TABS)
+local function QueueViewable()
+  local viewable, added = Viewable(), false
+  for _, v in ipairs(viewable) do
+    if not reader.queued[v.tab] then
+      reader.queue[#reader.queue + 1] = { kind = "tab", tab = v.tab, name = v.name, icon = v.icon }
+    end
+  end
+  for _, v in ipairs(viewable) do
+    if not reader.queued[v.tab] then
+      reader.queued[v.tab] = true
+      reader.queue[#reader.queue + 1] = { kind = "log", tab = v.tab }
+      added = true
+    end
+  end
+  -- the game just told us what our rank may view: forget what it hides, and
+  -- show what the Guild Master's map hid
+  B.DropUnviewable()
+  ns.Fire("BANK_CHANGED")
+  -- the reading had already finished: start it again for the new tabs
+  if added and not reader.busy then
+    reader.busy = true
+    C_Timer.After(0.5, Step)
+  end
+end
+
 -- one tab at a time: ask the server for it, wait for the reply, read it
-local function Step()
+function Step()
   if not reader.open then return end
   local job = table.remove(reader.queue, 1)
   if not job then
@@ -432,10 +633,15 @@ end
 local function Finish(job)
   local b = G()
   if not b or not job then return end
+  -- our rank: nil before the roster loads (kept with no rank, not sent: see
+  -- ClaimOwnReads); false while the game and the roster disagree on it (a
+  -- promotion or demotion the roster hasn't caught up with): nothing is kept
+  local rank = VisitRank()
+  if rank == false then return end
   local me = ns.MyKey()
   if job.kind == "tab" then
     local items, count = ReadTab(job.tab)
-    local t = { name = job.name or ("Tab " .. job.tab), icon = job.icon, items = items, by = me }
+    local t = { name = job.name or ("Tab " .. job.tab), icon = job.icon, items = items, by = me, rank = rank }
     local cur = b.tabs[job.tab]
     -- an empty read of a tab we have items for is usually a reply that hadn't
     -- arrived yet: only believe it once a second read agrees
@@ -447,18 +653,23 @@ local function Finish(job)
                 ~= EncodeTab(job.tab, { name = t.name, icon = t.icon, items = items }) then
       t.ts = math.max(ns.Now(), (cur and cur.ts or 0) + 1)
       b.tabs[job.tab] = t
-      Distribute(job.tab, "t", EncodeTab(job.tab, t))
+      if rank then Distribute(job.tab, "t", t) end
       ns.Fire("BANK_CHANGED")
+    elseif t.rank ~= nil then
+      -- the copy we hold is what our rank sees: it counts as read by our rank
+      cur.rank = t.rank
     end
   else
     local entries = ReadLog(job.tab)
     local cur = b.logs[job.tab]
-    local l = { entries = entries, by = me }
+    local l = { entries = entries, by = me, rank = rank }
     if #entries > 0 and (not cur or EncodeLog(job.tab, { entries = cur.entries }) ~= EncodeLog(job.tab, { entries = entries })) then
       l.ts = math.max(ns.Now(), (cur and cur.ts or 0) + 1)
       b.logs[job.tab] = l
-      Distribute(job.tab, "l", EncodeLog(job.tab, l))
+      if rank then Distribute(job.tab, "l", l) end
       ns.Fire("BANK_CHANGED")
+    elseif cur and #entries > 0 and l.rank ~= nil then
+      cur.rank = l.rank -- (as for tabs)
     end
   end
 end
@@ -480,11 +691,9 @@ function B.OnOpen()
   if not IsInGuild() or reader.open then return end
   reader.open = true
   if P.IsGuildMaster() then pcall(B.ReadPermissions) end
-  reader.queue = {}
-  for _, v in ipairs(Viewable()) do
-    reader.queue[#reader.queue + 1] = { kind = "tab", tab = v.tab, name = v.name, icon = v.icon }
-  end
-  for _, v in ipairs(Viewable()) do reader.queue[#reader.queue + 1] = { kind = "log", tab = v.tab } end
+  reader.queue, reader.queued = {}, {}
+  reader.busy = true
+  QueueViewable()
   reader.queue[#reader.queue + 1] = { kind = "log", tab = 0 }
   C_Timer.After(0.5, Step)
 end
@@ -530,7 +739,9 @@ ns.RegisterEvent("GUILDBANKBAGSLOTS_CHANGED", function() Got("tab") end)
 ns.RegisterEvent("GUILDBANKLOG_UPDATE", function() Got("log") end)
 ns.RegisterEvent("GUILDBANK_UPDATE_MONEY", function() B.ReadMoney() end)
 ns.RegisterEvent("GUILDBANK_UPDATE_TABS", function()
-  if reader.open and P.IsGuildMaster() then pcall(B.ReadPermissions) end
+  if not reader.open then return end
+  if P.IsGuildMaster() then pcall(B.ReadPermissions) end
+  QueueViewable()
 end)
 
 ------------------------------------------------------------------------
@@ -542,7 +753,7 @@ function B.Tabs()
   local out = {}
   if not b then return out end
   for tab, t in pairs(b.tabs) do
-    if B.CanView(ns.MyKey(), tab) then out[#out + 1] = { tab = tab, data = t } end
+    if MayHold(tab, t) then out[#out + 1] = { tab = tab, data = t } end
   end
   table.sort(out, function(a, c) return a.tab < c.tab end)
   return out
@@ -753,12 +964,13 @@ function B.SendDigest()
 end
 
 local function HandleDigest(sender, payload, retried)
-  -- the permission map is officer data: an officer passes it on; the rest
-  -- comes from the usual relay
-  local member, officer = ns.AmRelayFor(sender), ns.AmOfficerRelayFor(sender)
-  if not member and not officer then return end
+  -- the permission map only comes from the Guild Master's own client (nobody
+  -- may pass it on, see the p handler); the rest comes from the usual relay
   local b = G()
   if not b then return end
+  local member = ns.AmRelayFor(sender)
+  local gmMap = b.perm ~= nil and b.perm.by == ns.MyKey() and b.perm.src == "own" and P.IsGuildMaster()
+  if not member and not gmMap then return end
   -- a brand-new member may not be in our roster yet: their rank decides what they may get
   if P.RankIndex(sender) == nil and not retried then
     ns.RequestRoster()
@@ -772,7 +984,7 @@ local function HandleDigest(sender, payload, retried)
     if k then theirs[k] = v end
   end
   local function Ts(k) return Enc.FromB36((theirs[k] or "0"):match("^(%w+)")) end
-  if officer and b.perm and b.perm.ts > Ts("p") then ns.SendTo(sender, "p", EncodePerm(b.perm)) end
+  if gmMap and b.perm.ts > Ts("p") then ns.SendTo(sender, "p", EncodePerm(b.perm)) end
   if not member then return end
   if b.money and b.money.ts > Ts("m") then SendMoney(sender) end
   local qTs, qN = (theirs.q or ""):match("^(%w+)%.(%d+)$")
@@ -783,10 +995,10 @@ local function HandleDigest(sender, payload, retried)
     if (qN < n or (r.ts or 0) > qTs) and Shared(r) then ns.SendTo(sender, "q", EncodeReq(r)) end
   end
   for tab, t in pairs(b.tabs) do
-    if (t.ts or 0) > Ts("t" .. tab) then Distribute(tab, "t", EncodeTab(tab, t), sender) end
+    if (t.ts or 0) > Ts("t" .. tab) then Distribute(tab, "t", t, sender) end
   end
   for tab, l in pairs(b.logs) do
-    if (l.ts or 0) > Ts("l" .. tab) then Distribute(tab, "l", EncodeLog(tab, l), sender) end
+    if (l.ts or 0) > Ts("l" .. tab) then Distribute(tab, "l", l, sender) end
   end
 end
 ns.CommHandlers.d = function(sender, payload) HandleDigest(sender, payload, false) end

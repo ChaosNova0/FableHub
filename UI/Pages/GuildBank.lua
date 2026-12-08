@@ -255,7 +255,7 @@ ns.RegisterPanel("guildbank", "Contents", nil, function(panel)
       end
     end
     for t, l in pairs(b and b.logs or {}) do
-      if (tab == nil or tab == t) and B.CanView(ns.MyKey(), t) then Add(t, l) end
+      if (tab == nil or tab == t) and B.MayHold(t, l) then Add(t, l) end
     end
     table.sort(items, function(a, c) return a.sort[2] < c.sort[2] end)
     list.sortable = false
