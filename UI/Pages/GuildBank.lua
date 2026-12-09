@@ -1,5 +1,8 @@
 -- Guild Bank: the bank's tabs (as last seen by a guildmate at the banker), its
 -- gold, the logs, and item requests. Only tabs your rank may view appear.
+-- Search (UI/Search.lua) opens Contents with panel:ShowQuery(text, itemId):
+-- the Items view, text in the page's own search box, and that item's row
+-- selected (the accent bar) and scrolled to. Typing in the box lets go of it.
 
 local _, ns = ...
 local UI = ns.UI
@@ -28,6 +31,8 @@ ns.RegisterNavGroup("bankgroup", "Guild Bank", "Interface\\Icons\\INV_Misc_Bag_1
 ns.RegisterPanel("guildbank", "Contents", nil, function(panel)
   local T, B, P = ns.Theme, ns.GuildBank, ns.Perms
   local view, selectedTab, filterText = "items", nil, ""
+  local chosenItem, reveal, settingQuery = nil, false, false -- an item opened from search
+  UI.PageHeader(panel, "Guild Bank")
 
   -- top bar: views, search, gold
   local viewBtns = {}
@@ -40,7 +45,11 @@ ns.RegisterPanel("guildbank", "Contents", nil, function(panel)
   end
   ViewButton("items", "Items", 0)
   ViewButton("log", "Log", 100)
-  local search = T.SearchBox(panel, 200, "Search all tabs", function(t) filterText = t; panel:Refresh() end)
+  local search = T.SearchBox(panel, 200, "Search all tabs", function(t)
+    filterText = t
+    if not settingQuery then chosenItem = nil end -- (typing lets go of an item opened from search)
+    panel:Refresh()
+  end)
   search:SetPoint("TOPLEFT", 212, 0)
   local gold = T.Text(panel, 13, 0.9)
   local info = T.Text(panel, 11, 0.45)
@@ -180,6 +189,7 @@ ns.RegisterPanel("guildbank", "Contents", nil, function(panel)
   }, 22, { id = "guildbank.items" })
   list:SetPoint("TOPLEFT", 0, 0)
   list:SetPoint("BOTTOMRIGHT", 0, 0)
+  panel.list, panel.search = list, search
 
   local function SetColumns(titles)
     for i in ipairs(list.headers) do list.columns[i].title = titles[i] or "" end
@@ -216,7 +226,8 @@ ns.RegisterPanel("guildbank", "Contents", nil, function(panel)
     for _, v in ipairs(B.Tabs()) do tabs[v.tab] = v.data.name end
     for id, tot in pairs(B.Totals()) do
       local inf = ns.Loot and ns.Loot.ItemInfo(id)
-      local name = inf and inf.name or ""
+      -- (a name this computer has seen before, while the game loads the item)
+      local name = (inf and inf.name) or (ns.Search and ns.Search.KnownItem(id)) or ""
       if name:lower():find(q, 1, true) or tostring(id) == q then
         local where = {}
         for tab, n in pairs(tot.tabs) do where[#where + 1] = (tabs[tab] or ("Tab " .. tab)) .. " (" .. n .. ")" end
@@ -231,11 +242,18 @@ ns.RegisterPanel("guildbank", "Contents", nil, function(panel)
             tt:AddLine("Right-click to request it.", 0.6, 0.6, 0.6)
           end,
           onClick = function(_, button) if button == "RightButton" then OpenRequest(itemID) end end,
+          selected = chosenItem ~= nil and id == chosenItem,
         }
       end
     end
     SetColumns({ "Item", "", "", "Count", "Where" })
     list:SetItems(items, "Nothing in the guild bank matches")
+    if reveal then
+      for _, it in ipairs(list.items) do
+        if it.selected then list:ScrollToItem(it); break end
+      end
+    end
+    reveal = false
   end
 
   local function Log(tab)
@@ -330,17 +348,32 @@ ns.RegisterPanel("guildbank", "Contents", nil, function(panel)
       Log(selectedTab)
     end
   end
+
+  -- show what was searched for (Items view), with this item selected and scrolled to
+  function panel:ShowQuery(text, id)
+    text = tostring(text or "")
+    view = "items"
+    settingQuery = true
+    search:SetText(text)
+    settingQuery = false
+    filterText = text:lower()
+    chosenItem, reveal = tonumber(id), id ~= nil
+    panel:Refresh()
+  end
 end, "bankgroup")
 
 ns.RegisterPanel("bankrequests", "Requests", nil, function(panel)
   local T, B, P = ns.Theme, ns.GuildBank, ns.Perms
-  local info = T.Text(panel, 11, 0.45)
-  info:SetPoint("TOPLEFT", 0, -4)
+  local hdr = UI.PageHeader(panel, "Bank requests")
+  -- the count: in the page header in the new window (the list moves up), on
+  -- its own line above the list in the old one
+  local info = UI.NEW and hdr.count or T.Text(panel, 11, 0.45)
+  if not UI.NEW then info:SetPoint("TOPLEFT", 0, -4) end
   local list = UI.CreateList(panel, {
     { title = "Item", flex = true }, { title = "Asked", width = 90 }, { title = "By", width = 110 },
     { title = "In bank", width = 60, justify = "RIGHT" }, { title = "Note", width = 140 }, { title = "Status", width = 90, justify = "RIGHT" },
   }, 22, { id = "bankrequests" })
-  list:SetPoint("TOPLEFT", 0, -26)
+  list:SetPoint("TOPLEFT", 0, UI.NEW and 0 or -26)
   list:SetPoint("BOTTOMRIGHT", 0, 0)
   list.sortable = false
 

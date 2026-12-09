@@ -135,7 +135,7 @@ end)
 -- FableHub user in the guild answer at once.
 ns.CommHandlers.e = function(sender, payload, channel)
   if channel ~= "WHISPER" then return end
-  local id = (payload or ""):match("^(%w+)$")
+  local id = (payload or ""):match("^([A-Za-z0-9]+)$")
   if not id then return end
   -- one ping tries several spellings at once: answer up to 10 per 10 seconds per person
   local now = GetTime()
@@ -146,7 +146,7 @@ ns.CommHandlers.e = function(sender, payload, channel)
   ns.SendTo(sender, "f", id)
 end
 ns.CommHandlers.f = function(sender, payload)
-  local p = pings[(payload or ""):match("^(%w+)$") or ""]
+  local p = pings[(payload or ""):match("^([A-Za-z0-9]+)$") or ""]
   if p and not p.got then p.got = GetTime() end
 end
 
@@ -203,6 +203,8 @@ function D.Report()
   add("Guild: %s  -  rank %s, officer ranks: up to %s%s", tostring(ns.GuildKey()), tostring(myRank),
     tostring(offRank), (myRank and offRank and myRank <= offRank) and "  (you're an officer)" or "")
   if P and P.TestMode() then add("Test officer mode: ON") end
+  -- (Data/Talents.lua against the game, for your class: UI/TalentView.lua)
+  add("Talent data: %s", ns.TalentView and ns.TalentView.CheckText() or "not loaded")
   add("")
 
   add("[Guild]")

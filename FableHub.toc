@@ -2,7 +2,7 @@
 ## Title: |cffdca77fFable|rHub
 ## Notes: Guild roster, alts, ready checks, guild bank, professions, raid sign-ups and loot for WoW: Forever. Type /fhub to open.
 ## Author: FableHub
-## Version: 0.36.0
+## Version: 1.0.0
 ## SavedVariables: FableHubDB
 ## IconTexture: Interface\AddOns\FableHub\Media\logo.tga
 
@@ -40,6 +40,11 @@ Core\Cleanup.lua
 UI\Theme.lua
 UI\Icons.lua
 UI\Window.lua
+UI\Shell.lua
+UI\Search.lua
+UI\MemberMenu.lua
+UI\TalentView.lua
+UI\Inspect.lua
 UI\RollPopup.lua
 UI\Pages\Home.lua
 UI\Pages\Roster.lua

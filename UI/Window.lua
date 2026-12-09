@@ -1,5 +1,19 @@
--- UI: main window (title bar, sidebar navigation, content area), a sortable
--- list widget with flexible columns, and shared UI helpers.
+-- UI: the page registry (ns.RegisterPanel / ns.RegisterNavGroup), the old
+-- main window (title bar, sidebar navigation, content area), the parts it
+-- shares with the new window (UI/Shell.lua), a sortable list widget with
+-- flexible columns, and shared UI helpers.
+--
+-- Two windows, one set of pages:
+--   * the new window (UI/Shell.lua) is the default from 1.0: search in the
+--     title bar, and the sidebar only opens the section you're in
+--   * the old window (Build below) stays as an emergency fallback until 1.1
+-- FableHubDB.settings.newUI (true unless /fhub oldui turned it off) picks one
+-- at login; only that one is built, and either is named FableHubFrame, so the
+-- Guild window tab, the minimap button, Escape and ns.ToggleUI work with both.
+-- UI.NEW is true while the new window is the one in use. Pages build the same
+-- in both; UI.PageHeader(panel, title) gives each page its title and count
+-- line in the new window (and nothing in the old one), and a page that needs
+-- a different layout in the new window checks UI.NEW while it builds.
 
 local _, ns = ...
 local T = ns.Theme
@@ -8,8 +22,10 @@ ns.UI = UI
 
 local main
 local panels, panelOrder = {}, {}
+local groups = {} -- sidebar sections (ns.RegisterNavGroup)
 local current
-UI._panels = panels -- exposed for testing
+-- the registry, for the new window (UI/Shell.lua) and the tests
+UI._panels, UI._panelOrder, UI._groups = panels, panelOrder, groups
 
 ------------------------------------------------------------------------
 -- Helpers
@@ -80,8 +96,10 @@ end
 
 ------------------------------------------------------------------------
 -- Sortable virtual list
---   columns = { { title, width | flex = true, justify, defaultAsc, bar } }
---   list:SetItems({ { cols = {...}, sort = {...}, bars = { [c] = 0..1 }, tooltip, onClick } })
+--   columns = { { title, width | flex = true, justify, defaultAsc, bar, id, optional, default } }
+--   list:SetItems({ { cols = {...}, sort = {...}, bars = { [c] = 0..1 }, tooltip, onClick, selected } })
+--   item.selected marks the row with the accent bar (e.g. a search result);
+--   list:ScrollToItem(item) scrolls it into view
 --
 -- Resizable columns: drag the edge after a column title to resize that column.
 -- Stretch (flex) columns share whatever room is left, so:
@@ -98,6 +116,14 @@ end
 -- Lists with opts.id remember the widths you set:
 --   FableHubDB.settings.colWidths[id] = { n = column count, [i] = width }
 -- (ignored if the table's column count changes)
+--
+-- Columns you can show or hide (the Members page's Columns button): a fixed
+-- width column with col.id and col.optional = true; col.default = false keeps
+-- it hidden until the player turns it on. list:SetColumnShown(id, shown) and
+-- list:ColumnShown(id). A hidden column keeps its place with no width (and
+-- keeps any width you dragged it to), so the column count and the saved widths
+-- stay valid. Choices that differ from the defaults are saved, for lists with
+-- opts.id, in FableHubDB.settings.listCols[id] = { [col.id] = true | false }.
 ------------------------------------------------------------------------
 local GAP = 10
 local MIN_COL = 24
@@ -127,6 +153,39 @@ local function SaveWidths(id, n, custom)
   s.colWidths[id] = any and t or nil
 end
 
+local function Optional(col) return col.optional and col.id and not col.flex end
+
+-- which optional columns are hidden: { [i] = true }
+local function LoadHidden(id, columns)
+  local s = FableHubDB and FableHubDB.settings
+  local t = id and s and type(s.listCols) == "table" and s.listCols[id]
+  local out = {}
+  for i, col in ipairs(columns) do
+    if Optional(col) then
+      local shown
+      if type(t) == "table" then shown = t[col.id] end
+      if type(shown) ~= "boolean" then shown = col.default ~= false end
+      if not shown then out[i] = true end
+    end
+  end
+  return out
+end
+
+-- only the choices that differ from the defaults are kept
+local function SaveShown(id, columns, hidden)
+  local s = FableHubDB and FableHubDB.settings
+  if not (id and s) then return end
+  if type(s.listCols) ~= "table" then s.listCols = {} end
+  local t, any = {}, false
+  for i, col in ipairs(columns) do
+    if Optional(col) then
+      local shown = not hidden[i]
+      if shown ~= (col.default ~= false) then t[col.id] = shown; any = true end
+    end
+  end
+  s.listCols[id] = any and t or nil
+end
+
 -- opts.noHeader: no column titles (compact lists on the Home page)
 -- opts.id: remember dragged column widths under this name
 function UI.CreateList(parent, columns, rowHeight, opts)
@@ -138,12 +197,27 @@ function UI.CreateList(parent, columns, rowHeight, opts)
   list.rows, list.headers, list.widths, list.lefts = {}, {}, {}, {}
   list.handles = {}
   list.custom = nil -- widths you've dragged, loaded on first layout (saved data is ready by then)
+  list.hidden = {}  -- optional columns turned off: { [i] = true }, loaded with the widths
 
-  -- current width of a fixed column (nil for the stretch column)
+  -- the shown/hidden choices, once saved data is ready
+  function list:LoadColumns()
+    if self.colsLoaded or not FableHubDB then return end
+    self.colsLoaded = true
+    self.hidden = LoadHidden(opts.id, columns)
+  end
+
+  -- current width of a fixed column (nil for the stretch column, 0 when hidden)
   local function ColW(i)
     local col = columns[i]
     if col.flex then return nil end
+    if list.hidden[i] then return 0 end
     return (list.custom and list.custom[i]) or col.width or 80
+  end
+  local function Shown(i) return not list.hidden[i] end
+  local function ShownCount()
+    local n = 0
+    for i = 1, #columns do if Shown(i) then n = n + 1 end end
+    return n
   end
   local function MinOf(i) return math.min(MIN_COL, columns[i].width or 80) end
   -- how many stretch columns sit at or before column i (and in total)
@@ -240,11 +314,11 @@ function UI.CreateList(parent, columns, rowHeight, opts)
 
   if not opts.noHeader then
     for i = 1, #columns do
-      local own, after, rate = EdgeTargets(i)
-      if own or after then
+      local own, afterAll, rate = EdgeTargets(i)
+      if own or afterAll then
         local targets = {}
         if own then targets[1] = own end
-        for _, c in ipairs(after) do targets[#targets + 1] = c end
+        for _, c in ipairs(afterAll) do targets[#targets + 1] = c end
         local edge = CreateFrame("Button", nil, header)
         edge:SetSize(10, 20)
         edge:SetFrameLevel(header:GetFrameLevel() + 5)
@@ -269,7 +343,12 @@ function UI.CreateList(parent, columns, rowHeight, opts)
           SaveWidths(opts.id, #columns, list.custom)
         end
         edge:SetScript("OnMouseDown", function(self, button)
-          if button ~= "LeftButton" or not list.custom then return end
+          if button ~= "LeftButton" or not list.custom or list.hidden[i] then return end
+          -- (hidden columns neither give nor take space)
+          local after = {}
+          for _, c in ipairs(afterAll) do if Shown(c) then after[#after + 1] = c end end
+          -- (a stretch column's edge whose next columns are all hidden: nothing to drag)
+          if #after == 0 and not own then return end
           local now = GetTime()
           if self.lastDown and now - self.lastDown < 0.35 then
             -- double-click: put this edge's columns back to normal
@@ -336,6 +415,32 @@ function UI.CreateList(parent, columns, rowHeight, opts)
     self.custom = {}
     SaveWidths(opts.id, #columns, self.custom)
     Relayout()
+  end
+
+  function list:ColumnShown(id)
+    self:LoadColumns()
+    for i, col in ipairs(columns) do
+      if col.id == id then return Shown(i) end
+    end
+    return false
+  end
+
+  -- show or hide an optional column (and remember it); false if there's no such column
+  function list:SetColumnShown(id, shown)
+    self:LoadColumns()
+    for i, col in ipairs(columns) do
+      if col.id == id and Optional(col) then
+        self.hidden[i] = (not shown) or nil
+        if not shown and self.sortCol == i then
+          self.sortCol, self.sortAsc = 1, true
+          self:Sort()
+        end
+        SaveShown(opts.id, columns, self.hidden)
+        Relayout()
+        return true
+      end
+    end
+    return false
   end
 
   local body = CreateFrame("Frame", nil, inner)
@@ -406,11 +511,12 @@ function UI.CreateList(parent, columns, rowHeight, opts)
 
   -- smallest width the columns need (flex columns get at least MIN_FLEX)
   function list:MinWidth()
+    self:LoadColumns()
     local fixed, flex = 0, 0
     for i, col in ipairs(columns) do
       if col.flex then flex = flex + 1 else fixed = fixed + ColW(i) end
     end
-    return 8 + fixed + flex * MIN_FLEX + GAP * (#columns - 1) + 4
+    return 8 + fixed + flex * MIN_FLEX + GAP * (ShownCount() - 1) + 4
   end
   -- size the scrolling area: as wide as the list, or wider when the columns need it
   function list:FitWidth()
@@ -447,6 +553,17 @@ function UI.CreateList(parent, columns, rowHeight, opts)
     headerBg:SetColorTexture(1, 1, 1, 0.045)
     headerBg:Hide()
     row.headerBg = headerBg
+    -- the chosen row (item.selected): a tint and the accent bar, kept while it's chosen
+    local selBg = row:CreateTexture(nil, "BORDER", nil, 1)
+    selBg:SetAllPoints()
+    selBg:Hide()
+    row.selBg = selBg
+    local selBar = row:CreateTexture(nil, "OVERLAY")
+    selBar:SetPoint("TOPLEFT")
+    selBar:SetPoint("BOTTOMLEFT")
+    selBar:SetWidth(2)
+    selBar:Hide()
+    row.selBar = selBar
     row.cells, row.bars = {}, {}
     for c, col in ipairs(columns) do
       local fs = T.Text(row, 12)
@@ -487,18 +604,23 @@ function UI.CreateList(parent, columns, rowHeight, opts)
   -- work out column positions from the current width
   function list:ComputeColumns()
     if not self.custom and FableHubDB then self.custom = LoadWidths(opts.id, columns) end
+    self:LoadColumns()
     local width = (body:GetWidth() or 0)
     local fixed, flexCount = 0, 0
     for i, col in ipairs(columns) do
       if col.flex then flexCount = flexCount + 1 else fixed = fixed + ColW(i) end
     end
-    local avail = width - 8 - GAP * (#columns - 1)
+    local avail = width - 8 - GAP * (ShownCount() - 1)
     local flexW = flexCount > 0 and math.max(MIN_FLEX, (avail - fixed) / flexCount) or 0
     local x = 8
     for i, col in ipairs(columns) do
-      local w = col.flex and flexW or ColW(i)
-      self.widths[i], self.lefts[i] = w, x
-      x = x + w + GAP
+      if Shown(i) then
+        local w = col.flex and flexW or ColW(i)
+        self.widths[i], self.lefts[i] = w, x
+        x = x + w + GAP
+      else
+        self.widths[i], self.lefts[i] = 0, x -- (no width, no gap)
+      end
     end
   end
 
@@ -507,6 +629,8 @@ function UI.CreateList(parent, columns, rowHeight, opts)
       fs:ClearAllPoints()
       fs:SetPoint("LEFT", row, "LEFT", self.lefts[c] or 0, 0)
       fs:SetWidth(self.widths[c] or 80)
+      -- (a font string 0 wide would size itself to its text: hidden instead)
+      fs:SetShown(Shown(c))
       local bar = row.bars[c]
       if bar then
         fs:ClearAllPoints()
@@ -526,11 +650,13 @@ function UI.CreateList(parent, columns, rowHeight, opts)
       h:ClearAllPoints()
       h:SetPoint("LEFT", header, "LEFT", self.lefts[i], 0)
       h:SetWidth(self.widths[i])
+      h:SetShown(Shown(i))
     end
     for _, edge in ipairs(self.handles) do
       local c = edge.col
       edge:ClearAllPoints()
       edge:SetPoint("CENTER", header, "LEFT", self.lefts[c] + self.widths[c] + GAP / 2, 0)
+      edge:SetShown(Shown(c))
     end
     for _, row in ipairs(self.rows) do self:PlaceRow(row) end
     local n = math.max(1, math.floor((body:GetHeight() or 0) / rowHeight))
@@ -577,9 +703,15 @@ function UI.CreateList(parent, columns, rowHeight, opts)
       if item then
         for c, fs in ipairs(row.cells) do fs:SetText(item.cols[c] or "") end
         row.headerBg:SetShown(item.header and true or false)
+        if item.selected then
+          row.selBg:SetColorTexture(ar, ag, ab, 0.08)
+          row.selBar:SetColorTexture(ar, ag, ab, 1)
+        end
+        row.selBg:SetShown(item.selected and true or false)
+        row.selBar:SetShown(item.selected and true or false)
         for c, bar in pairs(row.bars) do
           local frac = item.bars and item.bars[c]
-          if frac then
+          if frac and Shown(c) then
             bar.track:Show()
             bar.fill:Show()
             bar.fill:SetColorTexture(ar, ag, ab, 0.75)
@@ -606,6 +738,23 @@ function UI.CreateList(parent, columns, rowHeight, opts)
     end
   end
 
+  -- scroll so this item's row shows (about the middle of the list); returns
+  -- its position, or nil when it isn't in the list
+  function list:ScrollToItem(item)
+    for i, it in ipairs(self.items) do
+      if it == item then
+        local n = math.max(1, self.visible or 1)
+        if i <= self.offset or i > self.offset + n then
+          local max = math.max(0, #self.items - n)
+          self.offset = math.max(0, math.min(max, i - math.floor(n / 2) - 1))
+          self.slider:SetValue(self.offset)
+          self:Update()
+        end
+        return i
+      end
+    end
+  end
+
   return list
 end
 
@@ -617,16 +766,16 @@ function UI.IsMouseOver(f)
 end
 
 ------------------------------------------------------------------------
--- Main window
+-- Page registry
 ------------------------------------------------------------------------
 -- group = id of a nav group (ns.RegisterNavGroup) to show this panel under
+-- ("titlebar": Settings and Officer settings, opened from the title bar's cog)
 function ns.RegisterPanel(id, title, icon, builder, group)
   panels[id] = { id = id, title = title, icon = icon, builder = builder, group = group }
   table.insert(panelOrder, id)
 end
 
 -- A sidebar section with sub-items. children = panel ids in display order.
-local groups = {}
 -- parent = id of the group this one sits inside (a third sidebar level)
 function ns.RegisterNavGroup(id, title, icon, children, parent)
   groups[id] = { id = id, title = title, icon = icon, children = children, parent = parent }
@@ -642,6 +791,7 @@ local function InGroup(id, gid)
   end
   return false
 end
+UI._InGroup = InGroup
 
 -- first panel of a group (descending into sub-groups)
 local function FirstPanel(gid)
@@ -650,8 +800,7 @@ local function FirstPanel(gid)
   if first and groups[first] then return FirstPanel(first) end
   return first
 end
-
-local LayoutNav
+UI._FirstPanel = FirstPanel
 
 -- a page that errors shouldn't take the rest of the window down with it
 local function SafeRefresh(p)
@@ -660,63 +809,127 @@ local function SafeRefresh(p)
   if not ok then ns.ReportError("page " .. p.id .. ": " .. tostring(err)) end
 end
 
+-- Show a page. The window's own sidebar is painted by main.PaintNav(id),
+-- which each window sets up its own way.
 local function ShowPanel(id)
   for pid, p in pairs(panels) do
     if p.frame then p.frame:SetShown(pid == id) end
-    if p.nav then p.nav:SetSelected(pid == id) end
   end
-  local open = FableHubDB.settings.navOpen
-  for gid, grp in pairs(groups) do
-    local inside = InGroup(id, gid)
-    if inside then open[gid] = true end
-    if grp.nav then grp.nav:SetActive(inside) end
-  end
-  if LayoutNav then LayoutNav() end
-  if main and main.NavReveal and panels[id] then main.NavReveal(panels[id].nav) end
   current = id
+  if main and main.PaintNav then main.PaintNav(id) end
   if main and main.PaintCog then main.PaintCog(false) end
   SafeRefresh(panels[id])
   if FableHubDB and id ~= "settings" and id ~= "permissions" then FableHubDB.settings.lastTab = id end
 end
 
-UI.ShowPanel = function(id) if main then ShowPanel(id) end end
+UI.ShowPanel = function(id) if main and panels[id] then ShowPanel(id) end end
+function UI.CurrentPanel() return current end
 
+------------------------------------------------------------------------
+-- Which window: the new one (UI/Shell.lua) unless /fhub oldui turned it off.
+-- Decided once per session, at login (or the first time it's needed), so
+-- switching takes a /reload.
+------------------------------------------------------------------------
+function UI.ChooseWindow()
+  if UI.NEW == nil then
+    local s = FableHubDB and FableHubDB.settings
+    UI.NEW = not (s and s.newUI == false) and UI.BuildShell ~= nil
+  end
+  return UI.NEW
+end
+ns.On("LOGIN", function() UI.ChooseWindow() end)
+
+local function SwitchWindow(new)
+  UI.ChooseWindow()
+  FableHubDB.settings.newUI = new
+  if UI.NEW == new then
+    ns.Print(new and "You're already using the new FableHub window." or "You're already using the old FableHub window.")
+  elseif new then
+    ns.Print("The new FableHub window comes back after you type /reload.")
+  else
+    ns.Print("The old FableHub window comes back after you type /reload. Type /fhub newui to switch back.")
+  end
+end
+-- (the old window is a hidden fallback until 1.1, so these aren't in /fhub's help)
+ns.SlashHandlers.oldui = function() SwitchWindow(false) end
+ns.SlashHandlers.newui = function() SwitchWindow(true) end
+
+------------------------------------------------------------------------
+-- Page header (new window): the page's title (size 17) and a dimmed count
+-- beside it, in the 32 pixels the new window leaves above each page:
+--   local hdr = UI.PageHeader(panel, "Members"); hdr:SetCount("152 members")
+-- hdr.count is the count's text, for pages that keep it up to date themselves.
+-- In the old window it's an empty stub with no height, so nothing moves.
+------------------------------------------------------------------------
+UI.HEADER_SPACE = 32 -- room above each page in the new window (22 header + 10 gap)
+
+function UI.PageHeader(panel, title)
+  local h = CreateFrame("Frame", nil, panel)
+  if not UI.NEW then
+    h:SetPoint("TOPLEFT")
+    h:SetSize(1, 0)
+    h:Hide()
+    function h:SetCount() end
+    return h
+  end
+  h:SetPoint("BOTTOMLEFT", panel, "TOPLEFT", 0, UI.HEADER_SPACE - 22)
+  h:SetPoint("BOTTOMRIGHT", panel, "TOPRIGHT", 0, UI.HEADER_SPACE - 22)
+  h:SetHeight(22)
+  local t = T.Text(h, 17, 1)
+  t:SetPoint("LEFT", 0, 0)
+  t:SetText(title or "")
+  local c = T.Text(h, 12, T.dim)
+  c:SetPoint("BOTTOMLEFT", t, "BOTTOMRIGHT", 10, 1)
+  c:SetPoint("RIGHT", h, "RIGHT", 0, 0)
+  c:SetJustifyH("LEFT")
+  c:SetWordWrap(false)
+  h.title, h.count = t, c
+  function h:SetCount(text) c:SetText(text or "") end
+  return h
+end
+
+------------------------------------------------------------------------
+-- Window parts both windows use
+------------------------------------------------------------------------
 local function SaveGeometry()
   local s = FableHubDB.settings
   local point, _, relPoint, x, y = main:GetPoint()
   s.window = { point = point, relPoint = relPoint, x = x, y = y, w = main:GetWidth(), h = main:GetHeight() }
+  ns.Fire("WINDOW_MOVED") -- (moved or resized: the Inspect panel picks its side again)
 end
 
-local function Build()
-  main = CreateFrame("Frame", "FableHubFrame", UIParent)
+-- the window itself: saved size and place, moving, resizing, Escape closes it
+local function SetupFrame(f)
   local s = FableHubDB.settings
   local w = s.window
-  main:SetSize(w and w.w or 900, w and w.h or 540)
-  if w and w.point then main:SetPoint(w.point, UIParent, w.relPoint or w.point, w.x, w.y)
-  else main:SetPoint("CENTER") end
-  main:SetFrameStrata("HIGH")
-  main:SetToplevel(true)
-  main:SetClampedToScreen(true)
-  main:SetMovable(true)
-  main:SetResizable(true)
-  if main.SetResizeBounds then main:SetResizeBounds(740, 400, 1600, 1000)
-  elseif main.SetMinResize then main:SetMinResize(740, 400) end
-  main:EnableMouse(true)
-  main:Hide()
+  f:SetSize(w and w.w or 900, w and w.h or 540)
+  if w and w.point then f:SetPoint(w.point, UIParent, w.relPoint or w.point, w.x, w.y)
+  else f:SetPoint("CENTER") end
+  f:SetFrameStrata("HIGH")
+  f:SetToplevel(true)
+  f:SetClampedToScreen(true)
+  f:SetMovable(true)
+  f:SetResizable(true)
+  if f.SetResizeBounds then f:SetResizeBounds(740, 400, 1600, 1000)
+  elseif f.SetMinResize then f:SetMinResize(740, 400) end
+  f:EnableMouse(true)
+  f:Hide()
   table.insert(UISpecialFrames, "FableHubFrame")
+  f.bgTex = T.Fill(f, T.bg)
+  T.Border(f, 0.08)
+end
 
-  main.bgTex = T.Fill(main, T.bg)
-  T.Border(main, 0.08)
-
-  -- title bar (drag to move)
-  local titleBar = CreateFrame("Frame", nil, main)
+-- title bar (drag to move): logo, guild name, the Settings cog and close.
+-- Returns the bar.
+local function TitleBar(f)
+  local titleBar = CreateFrame("Frame", nil, f)
   titleBar:SetPoint("TOPLEFT")
   titleBar:SetPoint("TOPRIGHT")
   titleBar:SetHeight(40)
   titleBar:EnableMouse(true)
   titleBar:RegisterForDrag("LeftButton")
-  titleBar:SetScript("OnDragStart", function() main:StartMoving() end)
-  titleBar:SetScript("OnDragStop", function() main:StopMovingOrSizing(); SaveGeometry() end)
+  titleBar:SetScript("OnDragStart", function() f:StartMoving() end)
+  titleBar:SetScript("OnDragStop", function() f:StopMovingOrSizing(); SaveGeometry() end)
   local sep = titleBar:CreateTexture(nil, "ARTWORK")
   sep:SetColorTexture(1, 1, 1, T.border)
   sep:SetPoint("BOTTOMLEFT")
@@ -725,13 +938,14 @@ local function Build()
 
   local logo = T.Text(titleBar, 17, 1)
   logo:SetPoint("LEFT", 16, 0)
-  main.logo = logo
+  f.logo = logo
   local guildText = T.Text(titleBar, 12, T.dim)
   guildText:SetPoint("LEFT", logo, "RIGHT", 12, -1)
-  main.guildText = guildText
+  f.guildText = guildText
 
-  local close = T.CloseButton(titleBar, function() main:Hide() end)
+  local close = T.CloseButton(titleBar, function() f:Hide() end)
   close:SetPoint("RIGHT", -10, 0)
+  f.closeButton = close
 
   -- Settings cog, left of the close button: click to open Settings, again to go back
   local cog = CreateFrame("Button", nil, titleBar)
@@ -764,14 +978,18 @@ local function Build()
     end
     PaintCog(false)
   end)
-  main.PaintCog = PaintCog
+  f.PaintCog, f.cog = PaintCog, cog
+  return titleBar
+end
 
-  -- sidebar
-  local side = CreateFrame("Frame", nil, main)
+-- sidebar under the title bar: the GUILD label, a scrolling area for the
+-- navigation (returned: side, nav, navScroll) and the status text at the bottom
+local function Sidebar(f, titleBar)
+  local side = CreateFrame("Frame", nil, f)
   side:SetPoint("TOPLEFT", titleBar, "BOTTOMLEFT", 1, 0)
   side:SetPoint("BOTTOMLEFT", 1, 1)
   side:SetWidth(190)
-  main.sideTex = T.Fill(side, T.sidebar)
+  f.sideTex = T.Fill(side, T.sidebar)
   local sideLine = side:CreateTexture(nil, "ARTWORK")
   sideLine:SetColorTexture(1, 1, 1, T.border)
   sideLine:SetPoint("TOPRIGHT")
@@ -787,7 +1005,7 @@ local function Build()
   sideStatus:SetPoint("BOTTOMRIGHT", -10, 14)
   sideStatus:SetJustifyH("LEFT")
   sideStatus:SetSpacing(3)
-  main.sideStatus = sideStatus
+  f.sideStatus = sideStatus
 
   -- the navigation scrolls between the GUILD label and the status text
   local navScroll = CreateFrame("ScrollFrame", nil, side)
@@ -819,27 +1037,114 @@ local function Build()
   navScroll:EnableMouseWheel(true)
   navScroll:SetScript("OnMouseWheel", function(self, delta) NavScrollTo((self:GetVerticalScroll() or 0) - delta * 32) end)
   navScroll:SetScript("OnSizeChanged", function() NavScrollTo((navScroll:GetVerticalScroll() or 0)) end)
-  main.NavScrollTo = NavScrollTo
+  f.NavScrollTo = NavScrollTo
   -- keep a sidebar entry in view (e.g. the page you just opened)
-  function main.NavReveal(btn)
+  function f.NavReveal(btn)
     if not btn or not btn:IsShown() or not btn.navY then return end
     local top, view = (navScroll:GetVerticalScroll() or 0), navScroll:GetHeight() or 0
     if btn.navY < top then NavScrollTo(btn.navY)
     elseif btn.navY + 32 > top + view then NavScrollTo(btn.navY + 32 - view) end
   end
+  return side, nav, navScroll
+end
 
-  -- content
-  local content = CreateFrame("Frame", nil, main)
-  content:SetPoint("TOPLEFT", side, "TOPRIGHT", 16, -14)
+-- content area right of the sidebar (top: how far below the title bar the
+-- pages start), with the hint line under it
+local function ContentArea(f, side, top)
+  local content = CreateFrame("Frame", nil, f)
+  content:SetPoint("TOPLEFT", side, "TOPRIGHT", 16, -top)
   content:SetPoint("BOTTOMRIGHT", -14, 34)
-
-  local hint = T.Text(main, 11, 0.35)
+  local hint = T.Text(f, 11, 0.35)
   hint:SetPoint("BOTTOMLEFT", side, "BOTTOMRIGHT", 16, 12)
-  main.hint = hint
+  f.hint = hint
+  return content
+end
+
+-- every registered page, built into the content area
+local function BuildPages(content)
+  for _, id in ipairs(panelOrder) do
+    local p = panels[id]
+    local f = CreateFrame("Frame", nil, content)
+    f:SetAllPoints()
+    f:Hide()
+    p.frame = f
+    local ok, err = pcall(p.builder, f)
+    if not ok then
+      ns.ReportError("building page " .. id .. ": " .. tostring(err))
+      f.Refresh = nil
+      local msg = T.Text(f, 12, 0.6)
+      msg:SetPoint("CENTER")
+      msg:SetText("This page couldn't load. The rest of FableHub still works.")
+    elseif f._toolbars then
+      -- toolbars reflow after every refresh (things shown/hidden) and on resize
+      local refresh = f.Refresh
+      if refresh then
+        f.Refresh = function(self, ...)
+          refresh(self, ...)
+          UI.LayoutToolbars(self)
+        end
+      end
+      local prev = f:GetScript("OnSizeChanged")
+      f:SetScript("OnSizeChanged", function(...)
+        if prev then prev(...) end
+        UI.LayoutToolbars(f)
+      end)
+    end
+  end
+end
+
+-- resize grip (bottom-right)
+local function ResizeGrip(f)
+  local grip = CreateFrame("Button", nil, f)
+  grip:SetSize(14, 14)
+  grip:SetPoint("BOTTOMRIGHT", -3, 3)
+  local gt = grip:CreateTexture(nil, "OVERLAY")
+  gt:SetAllPoints()
+  gt:SetTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Up")
+  gt:SetVertexColor(1, 1, 1, 0.35)
+  grip:SetScript("OnEnter", function() local r, g, b = T.Accent(); gt:SetVertexColor(r, g, b, 1) end)
+  grip:SetScript("OnLeave", function() gt:SetVertexColor(1, 1, 1, 0.35) end)
+  grip:SetScript("OnMouseDown", function() f:StartSizing("BOTTOMRIGHT") end)
+  grip:SetScript("OnMouseUp", function() f:StopMovingOrSizing(); SaveGeometry() end)
+  return grip
+end
+
+local function OnMainShow()
+  ns.RequestRoster()
+  UI.RefreshChrome()
+  if current then ShowPanel(current) end
+end
+
+-- What UI/Shell.lua builds the new window with. Adopt(f) makes f the window
+-- every helper here works on; call it straight after creating the frame.
+UI._Window = {
+  Adopt = function(f) main = f end,
+  SetupFrame = SetupFrame,
+  TitleBar = TitleBar,
+  Sidebar = Sidebar,
+  ContentArea = ContentArea,
+  BuildPages = BuildPages,
+  ResizeGrip = ResizeGrip,
+  OnShow = OnMainShow,
+  SaveGeometry = SaveGeometry,
+}
+
+------------------------------------------------------------------------
+-- The old window (the fallback until 1.1: /fhub oldui)
+------------------------------------------------------------------------
+local function Build()
+  main = CreateFrame("Frame", "FableHubFrame", UIParent)
+  local s = FableHubDB.settings
+  SetupFrame(main)
+  local titleBar = TitleBar(main)
+  local side, nav, navScroll = Sidebar(main, titleBar)
+  local content = ContentArea(main, side, 14)
+  local NavScrollTo = main.NavScrollTo
 
   -- sidebar entries in order: plain panels, and groups where their first child appears
   s.navOpen = s.navOpen or {}
   local entries, emitted = {}, {}
+  local LayoutNav
   for _, id in ipairs(panelOrder) do
     local p = panels[id]
     local grp = p.group and groups[p.group]
@@ -914,55 +1219,26 @@ local function Build()
   end
   LayoutNav()
 
-  for _, id in ipairs(panelOrder) do
-    local p = panels[id]
-    local f = CreateFrame("Frame", nil, content)
-    f:SetAllPoints()
-    f:Hide()
-    p.frame = f
-    local ok, err = pcall(p.builder, f)
-    if not ok then
-      ns.ReportError("building page " .. id .. ": " .. tostring(err))
-      f.Refresh = nil
-      local msg = T.Text(f, 12, 0.6)
-      msg:SetPoint("CENTER")
-      msg:SetText("This page couldn't load. The rest of FableHub still works.")
-    elseif f._toolbars then
-      -- toolbars reflow after every refresh (things shown/hidden) and on resize
-      local refresh = f.Refresh
-      if refresh then
-        f.Refresh = function(self, ...)
-          refresh(self, ...)
-          UI.LayoutToolbars(self)
-        end
-      end
-      local prev = f:GetScript("OnSizeChanged")
-      f:SetScript("OnSizeChanged", function(...)
-        if prev then prev(...) end
-        UI.LayoutToolbars(f)
-      end)
+  -- the sidebar for page id: its entry selected, its section open and brighter
+  function main.PaintNav(id)
+    for pid, p in pairs(panels) do
+      if p.nav then p.nav:SetSelected(pid == id) end
     end
+    local open = s.navOpen
+    for gid, grp in pairs(groups) do
+      local inside = InGroup(id, gid)
+      if inside then open[gid] = true end
+      if grp.nav then grp.nav:SetActive(inside) end
+    end
+    LayoutNav()
+    if panels[id] then main.NavReveal(panels[id].nav) end
   end
 
-  -- resize grip (bottom-right)
-  local grip = CreateFrame("Button", nil, main)
-  grip:SetSize(14, 14)
-  grip:SetPoint("BOTTOMRIGHT", -3, 3)
-  local gt = grip:CreateTexture(nil, "OVERLAY")
-  gt:SetAllPoints()
-  gt:SetTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Up")
-  gt:SetVertexColor(1, 1, 1, 0.35)
-  grip:SetScript("OnEnter", function() local r, g, b = T.Accent(); gt:SetVertexColor(r, g, b, 1) end)
-  grip:SetScript("OnLeave", function() gt:SetVertexColor(1, 1, 1, 0.35) end)
-  grip:SetScript("OnMouseDown", function() main:StartSizing("BOTTOMRIGHT") end)
-  grip:SetScript("OnMouseUp", function() main:StopMovingOrSizing(); SaveGeometry() end)
+  BuildPages(content)
+  ResizeGrip(main)
 
   UI.ApplyOpacity()
-  main:SetScript("OnShow", function()
-    ns.RequestRoster()
-    UI.RefreshChrome()
-    if current then ShowPanel(current) end
-  end)
+  main:SetScript("OnShow", OnMainShow)
 end
 
 -- Window opacity (0.5 to 1). Pop-up dialogs inside FableHub stay solid.
@@ -1222,8 +1498,12 @@ ns.On("ROSTER_CHANGED", QueueRefresh)
 ns.On("UPDATE_AVAILABLE", QueueRefresh)
 ns.On("SYNC_STATE", QueueRefresh)
 
+-- Opens or closes whichever window this session uses (the minimap button,
+-- the Guild window tab, /fhub)
 function ns.ToggleUI()
-  if not main then Build() end
+  if not main then
+    if UI.ChooseWindow() then UI.BuildShell() else Build() end
+  end
   if main:IsShown() then main:Hide() return end
   if not IsInGuild() then ns.Print("You're not in a guild yet, so there's nothing to show.") end
   if not UI.openedThisSession and panels.home and ns.Option("homeFirst") then

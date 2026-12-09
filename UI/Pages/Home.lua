@@ -1,6 +1,19 @@
 -- Home: the dashboard FableHub opens on.
---   left:  Message of the Day, Announcements, Recent loot
---   right: Upcoming raids (with sign-up buttons), Craft requests, Bank requests (officers only), Online now
+-- New window (UI.NEW):
+--   left:  Announcements, Message of the Day, Recent loot, Guild activity
+--   right: Getting started (while there's setup left), Craft requests, Bank
+--          requests (officers only), Online now, and at the bottom a small
+--          "UPCOMING RAIDS (sign up in Discord)" card: each raid night's name
+--          and time, no sign-up buttons or status. No raid banner.
+--   Guild activity and Online now stretch to fill their column, so the raids
+--   card sits at the bottom.
+-- Old window: Getting started, Message of the Day, Announcements, Guild
+--   activity, Recent loot on the left; Upcoming raids (with sign-up buttons),
+--   Craft requests, Bank requests, Online now on the right; the raid banner
+--   across the top on a raid day.
+-- The raid banner's data (ns.RaidBanner) and raid nights themselves work the
+-- same in both. In the new window, right-clicking a name opens the member
+-- menu (UI/MemberMenu.lua) on Online now (the old window whispers).
 
 local _, ns = ...
 local UI, T, P = ns.UI, ns.Theme, ns.Perms
@@ -49,8 +62,9 @@ local function Card(parent, id, title, onToggle)
 end
 
 -- Size the cards of one column: each fits its content; if they don't all fit,
--- the cards holding scrolling lists give up space (largest first).
-local function FitColumn(cards, avail, gap)
+-- the cards holding scrolling lists give up space (largest first). When they
+-- fit with room to spare, the `stretch` card (if open) takes the rest.
+local function FitColumn(cards, avail, gap, stretch)
   local heights, total = {}, 0
   for i, c in ipairs(cards) do
     heights[i] = c:Collapsed() and HEAD or math.max(HEAD + ROW + PAD, c.want or 60)
@@ -70,6 +84,11 @@ local function FitColumn(cards, avail, gap)
     heights[best] = heights[best] - take
     over = over - take
     if take <= 0 then break end
+  end
+  if over < 0 and stretch then
+    for i, c in ipairs(cards) do
+      if c == stretch and not c:Collapsed() then heights[i] = heights[i] - over end
+    end
   end
   return heights
 end
@@ -172,7 +191,9 @@ function ns.RaidBanner(now)
 end
 
 ns.RegisterPanel("home", "Home", "Interface\\Icons\\INV_Misc_Note_01", function(panel)
+  local NEW = UI.NEW -- (the new window's layout; the old window keeps its own)
   local function Toggle() panel:Refresh() end
+  local hdr = UI.PageHeader(panel, "Home")
   local motd = Card(panel, "motd", "MESSAGE OF THE DAY", Toggle)
   local news = Card(panel, "news", "ANNOUNCEMENTS", Toggle)
   local activity = Card(panel, "activity", "GUILD ACTIVITY", Toggle)
@@ -183,9 +204,18 @@ ns.RegisterPanel("home", "Home", "Interface\\Icons\\INV_Misc_Note_01", function(
   local bankReqs = Card(panel, "bankreqs", "BANK REQUESTS", Toggle) -- officers only
   local tips = Card(panel, "tips", "GETTING STARTED", Toggle)        -- while there's setup left
   for _, c in ipairs({ news, activity, loot, reqs, online, bankReqs }) do c.flexible = true end
+  if NEW then raids:SetLabel("UPCOMING RAIDS  " .. UI.Dim("(sign up in Discord)", T.dim)) end
   local leftCards, rightCards = { motd, news, activity, loot }, { raids, reqs, online }
   local allLeft = { tips, motd, news, activity, loot }
   local allRight = { raids, reqs, bankReqs, online }
+  if NEW then
+    allLeft = { news, motd, loot, activity }
+    allRight = { tips, reqs, bankReqs, online, raids }
+  end
+  -- (the cards that take any room left over: new window only)
+  local stretchLeft, stretchRight = NEW and activity or nil, NEW and online or nil
+  panel._cards = { motd = motd, news = news, activity = activity, loot = loot, raids = raids, reqs = reqs,
+                   online = online, bankreqs = bankReqs, tips = tips } -- (for the tests)
 
   -- Getting started
   local tipsText = T.Text(tips.body, 12, 0.85)
@@ -255,8 +285,9 @@ ns.RegisterPanel("home", "Home", "Interface\\Icons\\INV_Misc_Note_01", function(
   lootList.sortable = false
   TopEmpty(newsList); TopEmpty(lootList); TopEmpty(actList)
 
-  -- Upcoming raids
-  Link(raids, "All raid nights", function() Go("events") end)
+  -- Upcoming raids (the new window: name and time only; sign up in Discord)
+  local raidsLink = Link(raids, "All raid nights", function() Go("events") end)
+  raidsLink.wanted = not NEW
   local raidLines = {}
   for i = 1, 3 do
     local b = CreateFrame("Button", nil, raids.body)
@@ -531,7 +562,8 @@ ns.RegisterPanel("home", "Home", "Interface\\Icons\\INV_Misc_Note_01", function(
   local bannerH = 0
   local function Widths()
     local w = panel:GetWidth() or 680
-    local lw = math.floor((w - 10) * 0.56)
+    -- (the new window's columns are 1.15 : 1, as the mockup)
+    local lw = math.floor((w - 10) * (NEW and 1.15 / 2.15 or 0.56))
     for _, c in ipairs(allLeft) do c:SetWidth(lw) end
     for _, c in ipairs(allRight) do c:SetWidth(w - 10 - lw) end
   end
@@ -539,8 +571,9 @@ ns.RegisterPanel("home", "Home", "Interface\\Icons\\INV_Misc_Note_01", function(
     local gap = 10
     local top = bannerH > 0 and (bannerH + 2 * INSET + 6) or 0
     local avail = (panel:GetHeight() or 470) - top
-    for _, col in ipairs({ { cards = leftCards, side = "LEFT" }, { cards = rightCards, side = "RIGHT" } }) do
-      local heights = FitColumn(col.cards, avail, gap)
+    for _, col in ipairs({ { cards = leftCards, side = "LEFT", stretch = stretchLeft },
+                           { cards = rightCards, side = "RIGHT", stretch = stretchRight } }) do
+      local heights = FitColumn(col.cards, avail, gap, col.stretch)
       local y = top
       for i, c in ipairs(col.cards) do
         c:Apply()
@@ -550,11 +583,15 @@ ns.RegisterPanel("home", "Home", "Interface\\Icons\\INV_Misc_Note_01", function(
         y = y + heights[i] + gap
       end
     end
+    panel._layout = { left = leftCards, right = rightCards } -- (for the tests)
   end
   panel:SetScript("OnSizeChanged", function() if panel:IsShown() then panel:Refresh() end end)
 
+  panel._raids = { lines = raidLines, sign = signRow, link = raidsLink, banner = bn } -- (for the tests)
   function panel:Refresh()
     Widths()
+    -- today's date beside the title (new window): "Thursday 9 December"
+    hdr:SetCount(("%s %d %s"):format(date("%A"), tonumber(date("%d")) or 0, date("%B")))
     local canEdit = P.CanEdit("announce")
     local now = ns.Now()
     local ar, ag, ab = T.Accent()
@@ -571,12 +608,14 @@ ns.RegisterPanel("home", "Home", "Interface\\Icons\\INV_Misc_Note_01", function(
       playedRow:SetPoint("RIGHT", tips.body, "RIGHT")
       playedRow:SetShown(askPlayed)
       tips.want = HEAD + textH + (askPlayed and 26 or 0) + PAD + 2
-      leftCards = { tips, motd, news, activity, loot }
       tips:Show()
     else
-      leftCards = { motd, news, activity, loot }
       tips:Hide()
     end
+    local showTips = tips:IsShown()
+    if NEW then leftCards = { news, motd, loot, activity }
+    elseif showTips then leftCards = { tips, motd, news, activity, loot }
+    else leftCards = { motd, news, activity, loot } end
 
     -- MOTD
     local m = ns.HomeMOTD()
@@ -659,7 +698,14 @@ ns.RegisterPanel("home", "Home", "Interface\\Icons\\INV_Misc_Note_01", function(
     for i, b in ipairs(raidLines) do
       local occ = occs[i]
       b:SetShown(occ ~= nil)
-      if occ then
+      if occ and NEW then
+        -- name and time only (sign-ups are in Discord)
+        b:ClearAllPoints(); b:SetPoint("TOPLEFT", 0, y); b:SetPoint("TOPRIGHT", 0, y)
+        local running = now >= occ.start and now <= occ.finish
+        b.left:SetText(occ.event.title .. (running and ("  " .. UI.Colorize("now", GREEN[1], GREEN[2], GREEN[3])) or ""))
+        b.right:SetText(UI.Dim(E.FormatDay(occ.start) .. " " .. E.FormatTime(occ.start), 0.6))
+        y = y - 22
+      elseif occ then
         b:ClearAllPoints(); b:SetPoint("TOPLEFT", 0, y); b:SetPoint("TOPRIGHT", 0, y)
         local mine = E.MySignup(occ.id)
         local running = now >= occ.start and now <= occ.finish
@@ -685,7 +731,7 @@ ns.RegisterPanel("home", "Home", "Interface\\Icons\\INV_Misc_Note_01", function(
         end
       end
     end
-    signRow:SetShown(occs[1] ~= nil and occs[1].finish > now)
+    signRow:SetShown(not NEW and occs[1] ~= nil and occs[1].finish > now)
     raids.want = HEAD + math.max(20, -y) + PAD
 
     -- Crafting requests: ones I can craft, then my own
@@ -716,8 +762,18 @@ ns.RegisterPanel("home", "Home", "Interface\\Icons\\INV_Misc_Note_01", function(
     reqs.want = HEAD + math.max(1, #rows) * ROW + PAD
 
     -- Guild bank requests: officers only
-    if P.CanEdit("bankreq") and ns.GuildBank then
-      rightCards = { raids, reqs, bankReqs, online }
+    local showBank = P.CanEdit("bankreq") and ns.GuildBank and true or false
+    if NEW then
+      rightCards = {}
+      if showTips then rightCards[#rightCards + 1] = tips end
+      rightCards[#rightCards + 1] = reqs
+      if showBank then rightCards[#rightCards + 1] = bankReqs end
+      rightCards[#rightCards + 1] = online
+      rightCards[#rightCards + 1] = raids
+    else
+      rightCards = showBank and { raids, reqs, bankReqs, online } or { raids, reqs, online }
+    end
+    if showBank then
       bankReqs:Show()
       local B = ns.GuildBank
       rows = {}
@@ -756,7 +812,6 @@ ns.RegisterPanel("home", "Home", "Interface\\Icons\\INV_Misc_Note_01", function(
       bankList:SetItems(rows, "No open requests.")
       bankReqs.want = HEAD + math.max(1, #rows) * ROW + PAD
     else
-      rightCards = { raids, reqs, online }
       bankReqs:Hide()
     end
 
@@ -771,14 +826,20 @@ ns.RegisterPanel("home", "Home", "Interface\\Icons\\INV_Misc_Note_01", function(
         rows[#rows + 1] = {
           cols = { UI.NameCell(mem.key, cls, true), UI.Dim(tostring((r and r.level) or ""), 0.6), UI.Dim((r and r.zone) or "", 0.5) },
           sort = { ns.ShortName(mem.key):lower() },
-          onClick = function(_, button) if button == "RightButton" and mem.key ~= me then UI.Whisper(mem.key) end end,
+          onClick = function(_, button)
+            if button ~= "RightButton" then return end
+            -- (the new window: the member menu; the old one: whisper)
+            if UI.NEW then UI.MemberMenu(mem.key) elseif mem.key ~= me then UI.Whisper(mem.key) end
+          end,
         }
       end
     end
     online:SetLabel(("ONLINE NOW (%d)"):format(n))
     onlineList:SetItems(rows, "Nobody online.")
     online.want = HEAD + math.max(1, #rows) * ROW + PAD
-    local okB, h = pcall(BannerRefresh, panel:GetWidth())
+    -- (no raid banner in the new window)
+    local okB, h = true, 0
+    if NEW then bn:Hide() else okB, h = pcall(BannerRefresh, panel:GetWidth()) end
     if not okB then ns.ReportError(h); bn:Hide(); h = 0 end
     bannerH = h
     Layout()

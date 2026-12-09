@@ -31,6 +31,7 @@ end
 ns.RegisterPanel("events", "Raid nights", nil, function(panel)
   local selectedOcc
   local showPast, showNoReply = false, true
+  UI.PageHeader(panel, "Raid nights")
 
   -- top bar
   local newBtn = T.Button(panel, "New raid night", 120, 22)

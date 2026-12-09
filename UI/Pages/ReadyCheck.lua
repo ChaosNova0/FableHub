@@ -10,6 +10,7 @@ local UNKNOWN = "|TInterface\\RaidFrame\\ReadyCheck-Waiting:14:14|t"
 ns.RegisterPanel("readycheck", "Ready check", nil, function(panel)
   local T, RC, Cons = ns.Theme, ns.ReadyCheck, ns.Consumables
   local problemsOnly = false
+  local hdr = UI.PageHeader(panel, "Ready check")
 
   local checkBtn = T.Button(panel, "Check now", 100)
   checkBtn:SetPoint("TOPLEFT", 0, 0)
@@ -22,7 +23,8 @@ ns.RegisterPanel("readycheck", "Ready check", nil, function(panel)
   local problems = T.Toggle(panel, "Only show problems", function(v) problemsOnly = v; panel:Refresh() end)
   problems:SetPoint("LEFT", retryBtn, "RIGHT", 16, 0)
 
-  local status = T.Text(panel, 11, 0.45)
+  -- (the status sits in the page header in the new window, in the toolbar in the old one)
+  local status = UI.NEW and hdr.count or T.Text(panel, 11, 0.45)
 
   local cols = {
     { title = "Name", flex = true },
@@ -42,7 +44,7 @@ ns.RegisterPanel("readycheck", "Ready check", nil, function(panel)
   bar:Add(checkBtn)
   bar:Add(retryBtn)
   bar:Add(problems, { gap = 16 })
-  bar:Status(status)
+  if not UI.NEW then bar:Status(status) end
   bar:Below(list)
 
   local function Tooltip(tt, it)

@@ -2,7 +2,7 @@
 -- Core: namespace, saved data, events, shared helpers.
 
 local ADDON, ns = ...
-ns.VERSION = "0.36.0"
+ns.VERSION = "1.0.0"
 -- The sync format. Clients only take records, hashes and deltas from members
 -- on the same protocol; any future change to the wire format bumps it.
 ns.PROTOCOL = 2
@@ -393,6 +393,9 @@ end
 --   FableHubDB.lastVersion = the FableHub version that last logged in here
 --     (the one before this session's is kept in ns.previousVersion)
 --   FableHubDB.settings.colWidths / listCols: at most MAX_LIST_IDS list ids
+--   FableHubDB.settings.newUI = which main window: true (the new one, the
+--     default from 1.0; filled in for everyone) or false (the old one, by
+--     /fhub oldui until 1.1). Read once at login (Window.lua UI.ChooseWindow).
 --   FableHubDB.mySheets[charKey] = our own characters' character sheets
 --     (gear and talents; see Sheet.lua), kept apart from chars
 --   FableHubDB.guilds[guildKey].sheets[charKey] = guildmates' sheets (Sheet.lua)
@@ -483,6 +486,8 @@ local function InitDB()
   -- leftovers from removed pages: the Raid plans page's last plan, the
   -- Craftsman's Writs filters
   db.settings.lastPlan, db.settings.writsMineOnly, db.settings.writsGuildOnly = nil, nil, nil
+  -- the new main window for everyone from 1.0 (/fhub oldui turns it off)
+  if type(db.settings.newUI) ~= "boolean" then db.settings.newUI = true end
   -- saved column widths (and column choices): at most MAX_LIST_IDS lists, so
   -- a bug or a hand-edited file can't make them grow for ever
   for _, name in ipairs({ "colWidths", "listCols" }) do
@@ -792,8 +797,13 @@ end
 ------------------------------------------------------------------------
 -- On/off options (Settings page). Unset means the default.
 ------------------------------------------------------------------------
+-- A setting is only saved once the player changes it (ns.SetOption), so a
+-- missing one means "never touched": changing a default here changes it for
+-- everyone who never touched it, and keeps the choice of everyone who did.
 ns.OPTION_DEFAULTS = {
-  alertRaid = true,          -- chat reminder for raid nights you haven't signed up for
+  -- chat reminder for raid nights you haven't signed up for: off from 1.0
+  -- (sign-ups moved to Discord); players who turned it back on keep it
+  alertRaid = false,
   alertNewRequest = true,    -- chat message when someone requests something you can craft
   alertRequestLogin = true,  -- login reminder of open requests you can craft
   alertMyRequest = true,     -- chat message when your request is claimed or done

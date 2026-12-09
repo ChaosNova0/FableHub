@@ -1,5 +1,11 @@
 -- Professions tab: who has each profession, who can craft what, and whose
 -- profession cooldowns are ready.
+-- Search (UI/Search.lua) opens Recipes with panel:ShowQuery(text, recipeId):
+-- text in the page's own search box, the filters that could hide the recipe
+-- turned off, and that recipe's rows (one under each crafter) selected (the
+-- accent bar) and scrolled to. Typing in the box lets go of them.
+-- In the new window, right-clicking a name opens the member menu (UI/MemberMenu.lua)
+-- on the crafter rows (the old window whispers).
 
 local _, ns = ...
 local UI = ns.UI
@@ -14,7 +20,8 @@ local function SpellName(id)
   if GetSpellInfo then return (GetSpellInfo(id)) end
 end
 
-function ns.RecipeName(id)
+-- noLoad: don't ask the game to load a name it doesn't have yet (search)
+function ns.RecipeName(id, noLoad)
   local cached = nameCache[id]
   if cached then return cached, true end
   local ok, name = pcall(SpellName, id)
@@ -22,7 +29,7 @@ function ns.RecipeName(id)
     nameCache[id] = name
     return name, true
   end
-  if not requested[id] and C_Spell and C_Spell.RequestLoadSpellData then
+  if not noLoad and not requested[id] and C_Spell and C_Spell.RequestLoadSpellData then
     requested[id] = true
     pcall(C_Spell.RequestLoadSpellData, id)
   end
@@ -138,6 +145,8 @@ ns.RegisterPanel("professions", "Recipes", nil, function(panel)
   local filt, statAll = { slot = {}, armor = {}, stat = {} }, true
   local cdExpanded = { tgreater = true, telem = true }
   local lastProfs = {}
+  local chosenRecipe, reveal, settingQuery = nil, false, false -- a recipe opened from search
+  UI.PageHeader(panel, "Recipes")
 
   -- left: profession picker
   local left = UI.CreateList(panel, {
@@ -192,7 +201,11 @@ ns.RegisterPanel("professions", "Recipes", nil, function(panel)
   local craftersBtn = T.Button(panel, "Crafters", 90, 22)
   craftersBtn:SetPoint("LEFT", recipesBtn, "RIGHT", 6, 0)
 
-  local search = T.SearchBox(panel, 200, "Search recipes", function(t) filterText = t; panel:Refresh() end)
+  local search = T.SearchBox(panel, 200, "Search recipes", function(t)
+    filterText = t
+    if not settingQuery then chosenRecipe = nil end -- (typing lets go of a recipe opened from search)
+    panel:Refresh()
+  end)
   search:SetPoint("LEFT", craftersBtn, "RIGHT", 14, 0)
 
   local info = T.Text(panel, 11, 0.4)
@@ -226,6 +239,7 @@ ns.RegisterPanel("professions", "Recipes", nil, function(panel)
     { title = "Profession", width = 300 },
     { title = "Also crafted by", width = 170 },
   }, 24, { id = "professions.recipes" })
+  panel.recipeList, panel.search = recipeList, search
   recipeList.sortable = false
   local expanded = {}
   recipeList:SetPoint("TOPLEFT", 232, -34)
@@ -326,7 +340,10 @@ ns.RegisterPanel("professions", "Recipes", nil, function(panel)
     if filterText == "" then return true end
     if name:lower():find(filterText, 1, true) then return true end
     local itemInfo = itemID and ns.Loot.ItemInfo(itemID)
-    return itemInfo and itemInfo.name:lower():find(filterText, 1, true) and true or false
+    -- (the item's name the game hasn't loaded yet: the one search knows, so a
+    -- recipe found by its item's name in the search box is found here too)
+    local itemName = (itemInfo and itemInfo.name) or (itemID and ns.Search and ns.Search.KnownItem(itemID))
+    return type(itemName) == "string" and itemName:lower():find(filterText, 1, true) and true or false
   end
 
   -- every recipe in view once: [id] = { name, itemID } (worked out once per refresh)
@@ -534,7 +551,7 @@ ns.RegisterPanel("professions", "Recipes", nil, function(panel)
       if cd.skillLine == item.skillLine then CD.AddTooltip(tt, c.rec, cd) end
     end
     tt:AddLine(c.online and "|cff40d66eOnline|r" or "|cff999999Offline|r")
-    tt:AddLine("Right-click to whisper", 0.6, 0.6, 0.6)
+    tt:AddLine(UI.NEW and "Right-click for more" or "Right-click to whisper", 0.6, 0.6, 0.6)
   end
 
   local function CooldownTooltip(tt, item)
@@ -662,11 +679,14 @@ ns.RegisterPanel("professions", "Recipes", nil, function(panel)
               for _, cd in ipairs(cds) do CD.AddTooltip(tt, it.char.rec, cd) end
             end
             tt:AddLine(" ")
-            tt:AddLine(canOpen and "Click to show or hide recipes. Right-click to whisper." or "Right-click to whisper.", 0.6, 0.6, 0.6, true)
+            local right = UI.NEW and "Right-click for more." or "Right-click to whisper."
+            tt:AddLine(canOpen and ("Click to show or hide recipes. " .. right) or right, 0.6, 0.6, 0.6, true)
           end,
           onClick = function(it, button)
             if button == "RightButton" then
-              if it.char.key ~= ns.MyKey() then UI.Whisper(it.char.key) end
+              -- (the new window: the member menu; the old one: whisper)
+              if UI.NEW then UI.MemberMenu(it.char.key)
+              elseif it.char.key ~= ns.MyKey() then UI.Whisper(it.char.key) end
             elseif canOpen and not filtering then
               expanded[it.char.key] = not expanded[it.char.key]
               panel:Refresh()
@@ -705,6 +725,7 @@ ns.RegisterPanel("professions", "Recipes", nil, function(panel)
                        .. (r.ilvl and r.ilvl > 0 and UI.Dim("  ilvl " .. r.ilvl, 0.4) or ""),
                        #others > 0 and CrafterNames(others, 3) or "" },
               tooltip = RecipeTooltip, onClick = RecipeClick,
+              selected = chosenRecipe ~= nil and r.id == chosenRecipe,
             }
           end
         end
@@ -733,6 +754,12 @@ ns.RegisterPanel("professions", "Recipes", nil, function(panel)
       empty = "No recipes match your search"
     end
     recipeList:SetItems(items, empty)
+    if reveal then
+      for _, it in ipairs(recipeList.items) do
+        if it.selected then recipeList:ScrollToItem(it); break end
+      end
+    end
+    reveal = false
   end
 
   local function CooldownView()
@@ -856,7 +883,9 @@ ns.RegisterPanel("professions", "Recipes", nil, function(panel)
               sort = { name:lower(), agg.name:lower(), c.rank, c.recipeCount, readyCount, -(c.ts or 0) },
               tooltip = CrafterTooltip,
               onClick = function(it, button)
-                if button == "RightButton" and it.crafter.key ~= ns.MyKey() then UI.Whisper(it.crafter.key) end
+                if button ~= "RightButton" then return end
+                if UI.NEW then UI.MemberMenu(it.crafter.key)
+                elseif it.crafter.key ~= ns.MyKey() then UI.Whisper(it.crafter.key) end
               end,
             }
           end
@@ -926,6 +955,29 @@ ns.RegisterPanel("professions", "Recipes", nil, function(panel)
   C_Timer.NewTicker(60, function()
     if panel:IsVisible() then panel:Refresh() end
   end)
+
+  -- show what was searched for, with this recipe selected and scrolled to
+  -- (the filters that could hide it are turned off; a gathering or secondary
+  -- profession's recipes are shown if they were hidden)
+  function panel:ShowQuery(text, id)
+    text = tostring(text or "")
+    filt = { slot = {}, armor = {}, stat = {} }
+    cdMode, readyOnly, selected = false, false, "all"
+    for skillLine, agg in pairs(ns.Crafting()) do
+      if id and agg.recipes[id] then
+        local cat = ns.ProfCategory(skillLine)
+        if cat == "gather" and not S.profShowGather then S.profShowGather = true; gatherToggle:SetChecked(true) end
+        if cat == "secondary" and not S.profShowSecondary then S.profShowSecondary = true; secondaryToggle:SetChecked(true) end
+      end
+    end
+    settingQuery = true
+    search:SetText(text)
+    settingQuery = false
+    filterText = text:lower()
+    chosenRecipe, reveal = id, id ~= nil
+    mode = "recipes"
+    SetMode("recipes")
+  end
 
   SetMode("recipes")
 end, "profgroup")

@@ -12,6 +12,7 @@ ns.RegisterPanel("permissions", "Officer settings", nil, function(panel)
   local P = ns.Perms
   local NAME_W, RESET_W, MIN_COL, MAX_COL, ROW_H = 150, 64, 46, 110, 30
 
+  UI.PageHeader(panel, "Officer settings")
   local back = T.Button(panel, "< Settings", 84, 22)
   back:SetPoint("TOPLEFT", 0, 0)
   back:SetScript("OnClick", function() UI.ShowPanel("settings") end)
@@ -19,6 +20,7 @@ ns.RegisterPanel("permissions", "Officer settings", nil, function(panel)
   local title = T.Text(panel, 15, 1)
   title:SetPoint("LEFT", back, "RIGHT", 12, 0)
   title:SetText("Officer settings")
+  title:SetShown(not UI.NEW) -- (the new window's page header says it)
 
   local function Heading(text)
     local fs = T.Text(panel, 11, 0.45)

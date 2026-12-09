@@ -2,9 +2,11 @@
 
 **Guild management for WoW: Forever, built for the guild *Fable OCE*.**
 
-![Version](https://img.shields.io/badge/version-0.36.0-c9a26b) ![Client](https://img.shields.io/badge/client-WoW%3A%20Forever-555) ![Status](https://img.shields.io/badge/status-launch%20build-green) ![License](https://img.shields.io/badge/license-MIT-blue)
+![Version](https://img.shields.io/badge/version-1.0.0-c9a26b) ![Client](https://img.shields.io/badge/client-WoW%3A%20Forever-555) ![Status](https://img.shields.io/badge/status-launch%20build-green) ![License](https://img.shields.io/badge/license-MIT-blue)
 
 FableHub puts the guild's organisation in one in-game window: who's who, who can craft what, raid nights and sign-ups, ready checks, loot priorities and the guild bank. Everything travels between guildmates over the game's hidden addon channel. There's no website, bot or account, and nothing leaves the game.
+
+The **search box** in the middle of the window's title bar finds guildmates, recipes, guild bank items and loot history as you type (Enter opens the result on its page, already marked), and the sidebar only opens the section you're in. **Right-click any name** for Whisper, Inspect, Invite to group, Show alts and Copy name.
 
 - **[Player guide](GUIDE.md)**: a walkthrough of every page
 - **[Installation](#installation)** · **[Commands](#commands)** · **[For the Guild Master](#setting-up-for-the-guild-master)** · **[How sharing works](GUIDE.md#how-sharing-works)**
@@ -15,12 +17,13 @@ FableHub puts the guild's organisation in one in-game window: who's who, who can
 
 ### Home
 The page FableHub opens on.
-- **Raid banner** on raid days, with a soft glow, across the top: your sign-up (or buttons to sign up) and what your last ready check said to bring or fix (flask, food, enchants). It shrinks to one line when you're all set and glows brighter in the last 30 minutes.
-- Message of the Day, officer **announcements** (pinnable), a **guild activity** feed (level and profession milestones, new rare recipes, joins and leaves), recent loot, upcoming raids with one-click sign-up, craft requests you can make, open bank requests (officers) and who's online.
-- A **Getting started** card lists any setup left for you, and disappears when it's done.
+- On the left: officer **announcements** (pinnable), the Message of the Day, recent loot and a **guild activity** feed (level and profession milestones, new rare recipes, joins and leaves).
+- On the right: a **Getting started** card with any setup left for you (it disappears when it's done), craft requests you can make, open bank requests (officers), who's online, and a small list of upcoming raid nights (sign up in Discord).
+- The chat reminder for raid nights you haven't signed up for is now off unless you turn it on in Settings > Chat alerts. If you had turned it on before, it stays on.
 
 ### Roster
-- **Members**: level, rank, zone, notes, last seen, 30-day raid attendance and FableHub version. The tooltip shows each member's **average item level**, from the gear their own FableHub shares (Settings > Privacy turns it off). Members who choose to share it also show their **time played** (sortable), and the tooltip adds their total with alts and, under 60, level progress with an XP bar, XP per hour and time to the next level.
+- **Members**: level, rank, zone, notes, **item level** and last seen, with filters for rank, class, online and alts. The **Columns** button adds 30-day raid attendance and time played. The tooltip shows each member's FableHub version and **average item level**, from the gear their own FableHub shares (Settings > Privacy turns it off). Members who choose to share it also show their **time played** (sortable), and the tooltip adds their total with alts and, under 60, level progress with an XP bar, XP per hour and time to the next level.
+- **Character panel**: Inspect a guildmate (right-click their name) to see beside the window their **gear** laid out like the character window, with missing enchants marked, their average item level, their **talent trees** (zoom, drag, or pop them out into a bigger window with all three side by side), professions and cooldowns, the loot they've received and their prio spots, and their alts.
 - **Alts**: linked automatically from each player's own account and grouped under their main. Players pick their main; officers can fix links.
 
 ### Professions
@@ -76,6 +79,7 @@ FableHub is useful once a few guildmates have it, and more so once an officer do
 | Command | Does |
 |---|---|
 | `/fhub` | Open or close the window (the minimap button does the same) |
+| `/fhub find text` | Open the window with that typed into the search box |
 | `/fhub sync` | Ask the guild for anything you've missed |
 | `/fhub scan` | Rescan your character (professions, talents) |
 | `/fhub status` | What FableHub knows and who uses it |

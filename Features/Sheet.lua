@@ -30,7 +30,9 @@
 --
 -- Messages (fields split by "^", numbers base36; the first field is the
 -- format version, and a version we don't know is ignored; extra fields at the
--- end are ignored)
+-- end are ignored. Comm.lua's header has the sync format rules for 1.x. In k
+-- the first field also names the kind, "1" full and "2" summary, so a new
+-- format of either takes a new number.)
 --   k full     1^<key>^<ts>^<class>^<race>^<lvl>^<ilvl10>^<miss>^<p1/p2/p3>^<gear>^<talents>^<flag>
 --              gear    = "<slot>=<itemId>.<enchantId>.<suffix>" joined by ",",
 --                        slots 1-19 (the game's inventory slots) in rising order,
@@ -44,7 +46,14 @@
 --              The owner sends it to the guild; anyone answers an "a" with it by whisper.
 --   k summary  2^<entry>~<entry>...   entry = <key>:<ts>:<class>:<lvl>:<ilvl10>:<miss>:<p1/p2/p3>[:0]
 --              (a trailing ":0" marks a withdrawn sheet). A relay's whispered
---              answer to "n".
+--              answer to "n". Extra ":" fields after the 8th are ignored, but
+--              an 8th, when there, must be "0" or "1": a new entry field
+--              goes 9th, with the 8th always sent ("1" for sharing).
+--   (Fields added to a full sheet after 1.0 don't survive a pass through an
+--   older FableHub: a copy it passes on is rebuilt from the fields it knows.
+--   And our own sheet is compared whole (BodyOf), so a FableHub that adds
+--   fields must compare only the fields older ones pass on, or copies
+--   passed on by them would look changed and make it send its sheet again.)
 --   n          1^<newest ts we hold>^<how many sheets we hold>  (catch-up request,
 --              to the guild; a DIGESTS letter in Comm.lua, so its gap, answer
 --              budget and relay windows apply). The count is every sheet we
@@ -97,7 +106,9 @@
 --      someone else: only when we hold something newer than they do. About
 --      ourselves: whenever their version differs from ours (so a made-up
 --      copy claiming to be newer is put right). One "a" gets at most one full
---      sheet back. Nothing is answered while our own sharing is off.
+--      sheet back. While our own sharing is off, only asks about ourselves are
+--      answered, and only with our withdrawn sheet (so a full copy of ours
+--      someone still holds is put right); asks about anyone else aren't.
 -- Asking (S.Ask, for the Inspect panel): the character itself if it's online
 -- with a FableHub that shares sheets, else the member who'd answer our
 -- catch-up among those online with one. At most one ask per character per
@@ -139,6 +150,11 @@ local MAX_TS = 4294967296
 local MAX_KEY = 64
 local MAX_ITEM, MAX_ENCHANT, MAX_SUFFIX = 1000000, 100000, 100000
 local MAX_LEVEL, MAX_ILVL10, MAX_MISS, MAX_POINTS = 100, 3000, 19, 80
+-- (40 digits a tree on the wire, though UI/TalentView.lua draws only 28, its
+-- 4 x 7 grid. The difference is on purpose: a sheet with longer strings, from
+-- a newer client or a talent layout with more rows, is still accepted and
+-- shared, and the character panel shows its points per tree instead of
+-- drawing it. Don't make one match the other.)
 local MAX_TREES, MAX_CELLS, MAX_RANK = 4, 40, 5
 local TALENT_COLUMNS = 4
 -- A summary batch must fit in one message (Comm.lua MAX_PARTS.k = 40 parts):
@@ -644,7 +660,8 @@ end
 -- a stored entry -> what the UI gets (see S.Get)
 local function Decoded(e)
   if type(e) ~= "table" then return nil end
-  local out = { class = e.class, race = e.race, lvl = e.lvl, ts = e.ts, relayed = e.relayed and true or false,
+  local out = { class = e.class, race = e.race, lvl = e.lvl, ts = e.ts, at = tonumber(e.at),
+                relayed = e.relayed and true or false,
                 off = e.off and true or false, full = e.full and true or false, miss = e.miss, pts = e.pts }
   if not e.off and e.ilvl then out.ilvl10, out.ilvl = e.ilvl, e.ilvl / 10 end
   if e.full and type(e.text) == "string" then
@@ -671,7 +688,8 @@ end
 -- A character's sheet as we hold it:
 -- { class, race, lvl, ilvl (61.4), ilvl10 (614), miss, pts = "31/20/0",
 --   gear = { [slot] = { id, ench, suffix } }, talents = { "0532...", ... },
---   ts, relayed, off, full }  (gear and talents only when full). nil: nothing held.
+--   ts, at, relayed, off, full }  (gear and talents only when full; at = when we
+--   received it, or last heard the owner send that version). nil: nothing held.
 function S.Get(key)
   if not key then return nil end
   if key == ns.MyKey() then return S.Mine() end
@@ -694,6 +712,25 @@ end
 -- an item link to show for one of a sheet's gear entries (built from the numbers)
 function S.ItemString(g)
   return ("item:%d:%d:::::%d"):format(g.id or 0, g.ench or 0, g.suffix or 0)
+end
+
+-- A sheet's gear slots with no enchant, by the same rule as the count the
+-- owner sends (the ready check's slots; an off-hand that can't be enchanted
+-- doesn't count): { [slot] = true }, and how many.
+function S.MissingSlots(gear)
+  local Cons, out, n = ns.Consumables, {}, 0
+  for _, slot in ipairs(Cons and Cons.ENCHANT_SLOTS or {}) do
+    local g = type(gear) == "table" and gear[slot]
+    if g and (g.ench or 0) == 0 then
+      local loc
+      if slot == 17 then
+        local _, _, _, l = SafeCall(C_Item and C_Item.GetItemInfoInstant, g.id)
+        loc = l
+      end
+      if not (slot == 17 and Cons.NO_ENCHANT_EQUIP[loc or ""]) then out[slot] = true; n = n + 1 end
+    end
+  end
+  return out, n
 end
 
 ------------------------------------------------------------------------
@@ -858,13 +895,19 @@ ns.CommHandlers.a = function(sender, payload, channel)
   if channel ~= "WHISPER" or type(payload) ~= "string" or #payload > S.MAX_SMALL then return end
   if not Member(sender) then return end
   heardFrom[sender] = true
-  if not Sharing() then return end
   local f = Split(payload, "^")
   if f[1] ~= "1" then return end
   local key, theirs = ValidKey(f[2]), Num(f[3], MAX_TS)
   if not key or not theirs or key == sender then return end
+  local sharing = Sharing()
+  -- (sharing off: asks about us only, answered with our withdrawn sheet)
+  if not sharing and key ~= ns.MyKey() then return end
   local text, ts = FullFor(key)
   if not text or not ts then return end
+  if not sharing then
+    local d = DecodeFull(text)
+    if not (d and d.off) then return end
+  end
   -- (about ourselves: whenever theirs differs, so a made-up copy claiming to
   -- be newer is corrected too; anyone else's: only when ours is newer)
   if ts == theirs or (key ~= ns.MyKey() and ts < theirs) then return end
@@ -980,6 +1023,13 @@ function S.Ask(key)
   pendingAsk[key] = { to = target, at = now }
   ns.SendTo(target, "a", "1^" .. key .. "^" .. B36(held))
   return target
+end
+
+-- is an ask for `key` still waiting for its answer? (the Inspect panel's
+-- "Asking for their details...")
+function S.Asking(key)
+  local p = key and pendingAsk[key]
+  return p ~= nil and GetTime() - p.at <= S.ASK_WAIT
 end
 
 ------------------------------------------------------------------------

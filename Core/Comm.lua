@@ -60,6 +60,48 @@
 -- Catchup.lua's (C.Sizes: relaySess, lastD, bucketOf, heardSums, ...) and
 -- Sheet.lua's (S.Sizes: sheetAsks, sheetAnswers, ...). Only
 -- the test suite calls it, to check nothing grows without limit.
+--
+-- Sync format rules for 1.x
+-- From 1.0 the way FableHub talks is frozen, so every 1.x FableHub can keep
+-- sharing with every other one (and with the older versions still around).
+-- docs/DESIGN-1.0.md section 6 has the reasons.
+--   1. Records, checksums and deltas (F, T, E, and the record versions and
+--      checksums in H, R, W, D, s, x, y) stay at ns.PROTOCOL = 2 for all of
+--      1.x. A change to them needs a new message type, not a protocol bump
+--      (a bump cuts everyone on an older 1.x off from the records).
+--   2. ns.DATA_EPOCH isn't bumped in 1.x (that clears everyone's guild data
+--      and moves to a new channel).
+--   3. Type letters are never reused. A retired letter (P) stays listed here
+--      and in CLAUDE.md for good, since older clients may still send it.
+--   4. Every feature payload starts with a format version ("1^..."), and a
+--      receiver ignores a version it doesn't know. A new layout gets a new
+--      version number (or a new letter).
+--   5. New fields only go at the end, and 1.x decoders ignore extra fields
+--      after the ones they know (test_fuzz checks this: extend it for new
+--      types). A field is never removed or given a new meaning; send it empty.
+--   6. Caps (MAX_PARTS, buffer sizes, counts, lengths, rates) only loosen in
+--      later 1.x releases. A tighter cap would make a newer FableHub refuse
+--      what an older one still sends.
+--   7. The mixed-version test (test_mix030: released versions and this one
+--      in one guild) must pass before every release.
+-- Older formats kept as they are. These were in use before 1.0 and don't
+-- follow rules 4 or 5; changing how they're read would break older clients,
+-- so they stay exactly as they are, and a change to any of them needs a new
+-- letter:
+--   e f      pings (Diag.lua): no version, and the whole text must be one id,
+--            so an extra field makes the message ignored.
+--   o        roll popups (Rolls.lua, raid/party): starts with "1", but each
+--            kind is matched whole, so an extra field makes it ignored.
+--   G J U d  catch-up requests (Alts, Announce, Requests, GuildBank): start
+--            with "1", but the receiver doesn't check it, so any other
+--            version would be read as 1. Extra fields at the end are ignored.
+--   Y Q      catch-up requests (Events, Permissions): no version, just a list
+--            of "name=value" items. Items they don't know are ignored, so
+--            these grow by new items, not new fields.
+--   k        sheets: the first field names the kind as well as the format
+--            ("1" full sheet, "2" summary batch), so a new format of either
+--            takes a new number. See Sheet.lua's header for its trailing fields.
+-- Core types (H R W F T D s x y E) are covered by rule 1, not rules 4 and 5.
 
 local _, ns = ...
 local Enc = ns.Encode
@@ -2005,6 +2047,9 @@ end
 -- does the rest of the checks. Nothing else in this file sees it.
 local function OnGroupMessage(text, raw, channel)
   if type(text) ~= "string" or #text > 120 then return end
+  -- (the game never delivers a zero byte in an addon message: one that has
+  -- one is forged, and string handling can cut it short there, so drop it)
+  if text:find("%z") then return end
   if text:find("|", 1, true) then text = text:gsub("|", "") end
   local msgType, payload = text:match("^(%a)#%w+#1#1#(.*)$")
   if not msgType or not GROUP_TYPES[msgType] then return end
@@ -2052,6 +2097,9 @@ function ns.OnAddonMessage(prefix, text, channel, sender)
   end
   -- FableHub never sends WoW formatting codes ("|"), so strip any: no fake
   -- links, images or colours in names, notes or announcements
+  -- (the game never delivers a zero byte in an addon message: one that has
+  -- one is forged, and string handling can cut it short there, so drop it)
+  if text:find("%z") then return end
   if text:find("|", 1, true) then text = text:gsub("|", "") end
 
   local msgType, id, part, total, payload = text:match("^(%a)#(%w+)#(%d+)#(%d+)#(.*)$")

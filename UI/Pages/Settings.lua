@@ -22,6 +22,7 @@ local UI = ns.UI
 ns.RegisterPanel("settings", "Settings", "Interface\\Icons\\Trade_Engineering", function(panel)
   local T, P = ns.Theme, ns.Perms
   local refreshers = {}
+  UI.PageHeader(panel, "Settings")
 
   -- the page scrolls; when the window is narrow the right-hand column moves
   -- under the left one instead of sitting beside it

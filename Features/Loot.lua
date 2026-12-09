@@ -6,6 +6,8 @@
 -- g.tmb   = { ts, by, items = { [itemID] = { { c = lowercase name, o = order, t = 1 prio | 2 wish } } },
 --             notes = { [itemID] = text }, tiers = { [itemID] = tier } }
 -- g.loot  = { [entryId] = { id, item, to, at, ts, by, inst, note, prio, deleted } }
+--             (an entry received whose `to` isn't a plain character key, with
+--             no realm, separators or control characters, is refused)
 -- g.seen  = { [itemID] = instance name }   items seen dropping in raids
 -- g.tmbExported = { [entryId] = true }    loot history entries this computer has
 --             already exported to That's My BIS (never sent; see L.TMBExport)
@@ -54,14 +56,20 @@ local function Safe(s) return (tostring(s or ""):gsub("[%^;/:,=|]", " ")) end
 ------------------------------------------------------------------------
 -- Item info (names load asynchronously)
 ------------------------------------------------------------------------
+-- L.ItemInfo(id, noRequest): the item's details, or nil while the game loads
+-- them (it's asked to, unless noRequest). An id the game says doesn't exist
+-- (GET_ITEM_INFO_RECEIVED with success = false, e.g. a made-up id in a loot
+-- entry) is never asked for again this session: asking again would only get
+-- another "doesn't exist", redraw the pages and ask again, forever.
 local itemCache, itemPending = {}, false
+local itemFailed = {} -- [itemId] = true: the game said it doesn't exist
 
 local function GetItemInfoCompat(id)
   if C_Item and C_Item.GetItemInfo then return C_Item.GetItemInfo(id) end
   if GetItemInfo then return GetItemInfo(id) end
 end
 
-function L.ItemInfo(id)
+function L.ItemInfo(id, noRequest)
   id = tonumber(id)
   if not id then return nil end
   local c = itemCache[id]
@@ -73,9 +81,17 @@ function L.ItemInfo(id)
     L.IndexItem(id, name, quality)
     return c
   end
+  if noRequest or itemFailed[id] then return nil end
   if C_Item and C_Item.RequestLoadItemDataByID then pcall(C_Item.RequestLoadItemDataByID, id) end
   return nil
 end
+
+-- true when the game said this item doesn't exist (this session)
+function L.ItemFailed(id) return itemFailed[tonumber(id) or 0] == true end
+
+-- the item's details only if this session already has them; never asks the
+-- game (the title-bar search, UI/Search.lua)
+function L.CachedInfo(id) return itemCache[tonumber(id) or 0] end
 
 ------------------------------------------------------------------------
 -- Item index: names of every item we've come across (account-wide), so
@@ -192,7 +208,13 @@ function L.ItemIdFromLink(link)
   return tonumber(link:match("item:(%d+)")) or tonumber(link:match("^%s*(%d+)%s*$"))
 end
 
-ns.RegisterEvent("GET_ITEM_INFO_RECEIVED", function()
+ns.RegisterEvent("GET_ITEM_INFO_RECEIVED", function(itemId, success)
+  -- (an item that doesn't exist: nothing new to show, and never asked for again)
+  if success == false then
+    local id = tonumber(itemId)
+    if id then itemFailed[id] = true end
+    return
+  end
   if itemPending then return end
   itemPending = true
   C_Timer.After(0.5, function() itemPending = false; ns.Fire("LOOT_CHANGED") end)
@@ -531,11 +553,26 @@ local function EncodeEntry(e)
     Safe(e.inst), Safe(e.note), e.deleted and "1" or "0", tostring(e.prio or "") }, "^")
 end
 
+-- who got it, as a character key (the same rule as Sheet.lua's): no realm
+-- ("-"), none of the message separators or control characters, at most 64
+-- bytes. Entries are only ever recorded for guild roster keys, which pass.
+local MAX_KEY = 64
+local function ValidKey(key)
+  if type(key) ~= "string" or key == "" or #key > MAX_KEY then return false end
+  if key:find("[%-%^~:,=/%.|%c]") then return false end
+  return ns.NormalizeName(key) == key
+end
+L._ValidKey = ValidKey -- (for the tests)
+
+-- (an entry whose "to" isn't a valid key is refused, here and in the change log)
 local function DecodeEntry(text)
   local f = Enc.Split(text, "^")
-  if f[1] ~= "1" or not f[2] or f[2] == "" then return nil end
+  if f[1] ~= "1" or not f[2] or f[2] == "" or not ValidKey(f[4]) then return nil end
+  -- (the item must be a real item number, or it can't be stored or shown)
+  local item = Enc.FromB36(f[3] or "")
+  if type(item) ~= "number" or item < 1 or item > 1000000 or item % 1 ~= 0 then return nil end
   local note = (f[9] or ""):gsub("|", "") -- (shown in the UI: no formatting codes)
-  return { id = f[2], item = Enc.FromB36(f[3]), to = f[4], at = Enc.FromB36(f[5]), ts = Enc.FromB36(f[6]), by = f[7],
+  return { id = f[2], item = item, to = f[4], at = Enc.FromB36(f[5]), ts = Enc.FromB36(f[6]), by = f[7],
     inst = f[8] ~= "" and f[8] or nil, note = note ~= "" and note or nil, deleted = f[10] == "1", prio = tonumber(f[11]) }
 end
 

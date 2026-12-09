@@ -49,15 +49,21 @@
 --      that checksum, is taken from anyone in the guild, so members catching
 --      up at the same time share each other's records. C.Shared)
 -- With fewer than 3 relays to choose from, one relay answers alone (plus the
--- owners' checksums). Relays are picked at random among the members on our
--- FableHub version (a newer one only counts when an officer runs it), so no
--- one member answers everyone.
+-- owners' checksums). Relays are picked among the members on our protocol,
+-- newest FableHub version first (one newer than ours only counts as newer
+-- when an officer runs it) and at random within a version, so no one member
+-- answers everyone.
 --
 -- Relays answer D at once (the s ahead of the queue), and x like any
 -- catch-up answer (they wait while their queue is long or their answer budget
 -- is used up; see Comm.lua). Each record goes to one requester at most once
 -- per SENT_KEEP, at most MAX_X x are answered per catch-up, and lists go out
 -- at most MAX_LISTS times per requester per ANSWER_GAP.
+--
+-- D, s, x and y are part of the records format, frozen for 1.x (Comm.lua's
+-- header, "Sync format rules for 1.x", rule 1): a change to what they carry
+-- needs new message types, not a protocol bump. Their caps (MAX_X,
+-- MAX_LISTS, MAX_FOLLOWUPS, ...) only loosen (rule 6).
 
 local _, ns = ...
 local Enc = ns.Encode

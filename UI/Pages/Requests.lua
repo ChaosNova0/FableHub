@@ -1,4 +1,6 @@
 -- Requests page (Professions > Requests) and the new-request window.
+-- In the new window, right-clicking a name opens the member menu (UI/MemberMenu.lua):
+-- right-click a request for the menu of the member who asked.
 
 local _, ns = ...
 local UI, T, P, R = ns.UI, ns.Theme, ns.Perms, ns.Requests
@@ -21,6 +23,7 @@ end
 
 ns.RegisterPanel("requests", "Craft Requests", nil, function(panel)
   local mineOnly, showFinished = false, false
+  local hdr = UI.PageHeader(panel, "Craft requests")
 
   local newBtn = T.Button(panel, "New request", 110, 22)
   newBtn:SetPoint("TOPLEFT", 0, 0)
@@ -28,7 +31,8 @@ ns.RegisterPanel("requests", "Craft Requests", nil, function(panel)
   mineToggle:SetPoint("LEFT", newBtn, "RIGHT", 14, 0)
   local finishedToggle = T.Toggle(panel, "Show recently finished", function(v) showFinished = v; panel:Refresh() end)
   finishedToggle:SetPoint("LEFT", mineToggle, "RIGHT", 14, 0)
-  local info = T.Text(panel, 11, 0.45)
+  -- (the count sits in the page header in the new window, in the toolbar in the old one)
+  local info = UI.NEW and hdr.count or T.Text(panel, 11, 0.45)
 
   local list = UI.CreateList(panel, {
     { title = "Item", flex = true },
@@ -45,7 +49,7 @@ ns.RegisterPanel("requests", "Craft Requests", nil, function(panel)
   bar:Add(newBtn)
   bar:Add(mineToggle, { gap = 14 })
   bar:Add(finishedToggle, { gap = 14 })
-  bar:Status(info)
+  if not UI.NEW then bar:Status(info) end
   bar:Below(list, { gap = 10 })
   list.sortCol, list.sortAsc = 5, true
 
@@ -236,9 +240,13 @@ ns.RegisterPanel("requests", "Craft Requests", nil, function(panel)
               tt:AddLine(ns.Icons.Dot(c.online) .. " " .. UI.ClassName(c.key, (ns.roster[c.key] or {}).class))
             end
             tt:AddLine(" ")
-            tt:AddLine("Click for options", 0.6, 0.6, 0.6)
+            tt:AddLine(UI.NEW and ("Click for options. Right-click for " .. ns.ShortName(r.by) .. "'s menu.") or "Click for options",
+              0.6, 0.6, 0.6, true)
           end,
-          onClick = function() Actions(r) end,
+          onClick = function(_, button)
+            -- (the new window: right-click opens the member menu for who asked)
+            if UI.NEW and button == "RightButton" then UI.MemberMenu(r.by) else Actions(r) end
+          end,
         }
       end
     end

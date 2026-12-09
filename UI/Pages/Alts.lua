@@ -1,4 +1,6 @@
 -- Roster > Alts: each player's main with their alts underneath.
+-- Right-click a character: in the new window the member menu (UI/MemberMenu.lua)
+-- with this page's own actions under it; in the old window just this page's.
 
 local _, ns = ...
 local UI = ns.UI
@@ -10,6 +12,7 @@ ns.RegisterPanel("alts", "Alts", nil, function(panel)
   local filterText = ""
   local collapsed = {}          -- groups the viewer closed (open by default)
   local showSingles = false     -- "Not linked" section, closed by default
+  local hdr = UI.PageHeader(panel, "Alts")
 
   local search = T.SearchBox(panel, 220, "Search name", function(t) filterText = t; panel:Refresh() end)
   search:SetPoint("TOPLEFT", 0, 0)
@@ -26,7 +29,8 @@ ns.RegisterPanel("alts", "Alts", nil, function(panel)
     T.Menu(self, items, 180)
   end)
 
-  local count = T.Text(panel, 11, 0.4)
+  -- (the count sits in the page header in the new window, in the toolbar in the old one)
+  local count = UI.NEW and hdr.count or T.Text(panel, 11, 0.4)
 
   local list = UI.CreateList(panel, {
     { title = "Name", width = 200 },
@@ -42,7 +46,7 @@ ns.RegisterPanel("alts", "Alts", nil, function(panel)
   local bar = UI.Toolbar(panel)
   bar:Add(search, { grow = true, min = 140, max = 220 })
   bar:Add(mainBtn, { gap = 16 })
-  bar:Status(count)
+  if not UI.NEW then bar:Status(count) end
   bar:Below(list)
 
   -- "Link as alt of..." (officers): pick the main from the guild
@@ -69,6 +73,11 @@ ns.RegisterPanel("alts", "Alts", nil, function(panel)
         items[#items + 1] = { text = "Unlink from " .. ns.ShortName(main), onClick = function() A.Unlink(key); panel:Refresh() end }
       end
       items[#items + 1] = { text = "Link as alt of...", onClick = function() OpenLink(key) end }
+    end
+    if UI.NEW then
+      -- (the member menu has Whisper; this page's actions go under it)
+      UI.MemberMenu(key, items)
+      return
     end
     if key ~= ns.MyKey() then
       items[#items + 1] = { text = "Whisper", onClick = function() UI.Whisper(key) end }

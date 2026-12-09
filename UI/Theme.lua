@@ -373,7 +373,17 @@ function T.Input(parent, width, placeholder)
 end
 
 -- Dropdown-style popup menu: items = { { text, onClick, checked } }
+-- An item can also be (for the member menu, UI/MemberMenu.lua):
+--   title = true      a heading (its text keeps its own colour), not
+--                     clickable, with a hairline under it
+--   separator = true  a thin line between groups of items
+--   disabled = true   dimmed and does nothing when clicked
+--   hint = text       dimmed text on the right of the item
+--   tooltip = fn(tt)  lines for the game tooltip while the mouse is over it
+-- Closes on a click elsewhere, on Escape (just the menu, not the window
+-- behind it), or with T.CloseMenu() (the new window closes it when it hides).
 local menu, catcher
+local MENU_ROW, MENU_SEP, MENU_TITLE = 22, 7, 25
 function T.Menu(anchor, items, width)
   if not menu then
     catcher = CreateFrame("Button", nil, UIParent)
@@ -388,6 +398,20 @@ function T.Menu(anchor, items, width)
     T.Border(menu, 0.12)
     menu.buttons = {}
     menu:Hide()
+    -- (however it closes, the click catcher goes with it)
+    menu:SetScript("OnHide", function() catcher:Hide() end)
+    -- Escape closes just this menu (not the FableHub window); other keys pass
+    -- through (as T.CheckMenu)
+    menu:SetScript("OnKeyDown", function(self, key)
+      local free = not (InCombatLockdown and InCombatLockdown())
+      if key == "ESCAPE" then
+        if free then pcall(self.SetPropagateKeyboardInput, self, false) end
+        T.CloseMenu()
+      elseif free then
+        pcall(self.SetPropagateKeyboardInput, self, true)
+      end
+    end)
+    T._menu, T._menuCatcher = menu, catcher -- (for the tests)
   end
   for _, b in ipairs(menu.buttons) do b:Hide() end
   width = width or 180
@@ -396,29 +420,79 @@ function T.Menu(anchor, items, width)
     local b = menu.buttons[i]
     if not b then
       b = CreateFrame("Button", nil, menu)
-      b:SetHeight(22)
+      b:SetHeight(MENU_ROW)
       local hl = b:CreateTexture(nil, "HIGHLIGHT")
       hl:SetAllPoints()
       hl:SetColorTexture(1, 1, 1, 0.06)
+      b.hl = hl
+      b.hint = T.Text(b, 11, 0.3)
+      b.hint:SetPoint("RIGHT", -10, 0)
+      b.hint:SetJustifyH("RIGHT")
+      b.hint:SetWordWrap(false)
       b.text = T.Text(b, 12, 0.85)
       b.text:SetPoint("LEFT", 10, 0)
-      b.text:SetPoint("RIGHT", -10, 0)
+      b.text:SetPoint("RIGHT", b.hint, "LEFT", -8, 0)
       b.text:SetJustifyH("LEFT")
       b.text:SetWordWrap(false)
+      -- the separator's line, and the hairline under a heading
+      b.line = b:CreateTexture(nil, "ARTWORK")
+      b.line:SetColorTexture(1, 1, 1, T.border)
+      b.line:SetHeight(1)
+      b.line:Hide()
       menu.buttons[i] = b
     end
     b:ClearAllPoints()
     b:SetPoint("TOPLEFT", 1, y)
     b:SetPoint("TOPRIGHT", -1, y)
-    local text = item.text
-    if item.checked then
-      local r, g, bl = T.Accent()
-      text = ("|cff%02x%02x%02x%s|r"):format(r * 255, g * 255, bl * 255, text)
+    b.item = item
+    b.line:Hide()
+    local h = MENU_ROW
+    if item.separator then
+      h = MENU_SEP
+      b.text:SetText("")
+      b.hint:SetText("")
+      b.line:ClearAllPoints()
+      b.line:SetPoint("LEFT", 0, 0)
+      b.line:SetPoint("RIGHT", 0, 0)
+      b.line:Show()
+    else
+      local text = item.text or ""
+      if item.checked then
+        local r, g, bl = T.Accent()
+        text = ("|cff%02x%02x%02x%s|r"):format(r * 255, g * 255, bl * 255, text)
+      end
+      b.text:SetText(text)
+      b.hint:SetText(item.hint or "")
+      if item.title then
+        h = MENU_TITLE
+        b.text:SetTextColor(1, 1, 1, T.section)
+        b.line:ClearAllPoints()
+        b.line:SetPoint("BOTTOMLEFT", 0, 3)
+        b.line:SetPoint("BOTTOMRIGHT", 0, 3)
+        b.line:Show()
+      else
+        b.text:SetTextColor(1, 1, 1, item.disabled and 0.3 or 0.85)
+      end
     end
-    b.text:SetText(text)
-    b:SetScript("OnClick", function() menu:Hide(); catcher:Hide(); if item.onClick then item.onClick() end end)
+    -- headings and lines can't be clicked; a disabled item shows no highlight
+    local active = not (item.separator or item.title or item.disabled)
+    b.hl:SetAlpha(active and 1 or 0)
+    b:EnableMouse(not (item.separator or item.title))
+    b:SetHeight(h)
+    b:SetScript("OnClick", function()
+      if not active then return end
+      menu:Hide(); catcher:Hide()
+      if item.onClick then item.onClick() end
+    end)
+    b:SetScript("OnEnter", function(self)
+      if not item.tooltip then return end
+      GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+      item.tooltip(GameTooltip)
+      GameTooltip:Show()
+    end)
+    b:SetScript("OnLeave", function() if item.tooltip then GameTooltip:Hide() end end)
     b:Show()
-    y = y - 22
+    y = y - h
   end
   menu:SetSize(width, -y + 4)
   menu:ClearAllPoints()
@@ -431,16 +505,29 @@ function T.Menu(anchor, items, width)
     menu:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 0, -2)
   end
   menu:SetClampedToScreen(true)
+  local free = not (InCombatLockdown and InCombatLockdown())
+  menu:EnableKeyboard(free)
+  if free then pcall(menu.SetPropagateKeyboardInput, menu, true) end
   catcher:Show()
   menu:Show()
 end
 
+-- closes the menu (and its click catcher) if it's open
+function T.CloseMenu()
+  if menu and menu:IsShown() then menu:Hide() end
+  if catcher then catcher:Hide() end
+end
+
+function T.MenuOpen() return menu ~= nil and menu:IsShown() end
+
 -- Filter dropdown under a button: ticks stay open while you pick several.
 -- Closes on a click elsewhere or Escape.
 --   spec.title, spec.width
---   spec.options()  -> { { value, text, count, checked }, false (= divider), ... }
---                      options with no count that aren't ticked are left out
+--   spec.options()  -> { { value, text, count, checked, show }, false (= divider), ... }
+--                      options with no count that aren't ticked are left out,
+--                      unless show = true (a plain on/off choice: no count shown)
 --   spec.onToggle(value), spec.onClear()
+--   spec.clearText  the last row's text (default "Clear")
 --   spec.mode = { labels = { "All", "Any" }, get() -> index, set(index) }  (optional switch in the header)
 --   spec.onClose()
 local cm, cmCatcher
@@ -549,13 +636,13 @@ function T.PaintCheckMenu()
   for _, o in ipairs(spec.options() or {}) do
     if o == false then
       if lastRow then Divider(); lastRow = false end
-    elseif o.checked or (o.count or 0) > 0 then
-      local row = Row(o.text, o.checked and 1 or ((o.count or 0) > 0 and 0.75 or 0.35))
+    elseif o.checked or (o.count or 0) > 0 or o.show then
+      local row = Row(o.text, o.checked and 1 or (((o.count or 0) > 0 or o.show) and 0.75 or 0.35))
       row.box:Show()
       row.label:ClearAllPoints()
       row.label:SetPoint("LEFT", 30, 0)
       row.label:SetPoint("RIGHT", -40, 0)
-      row.count:SetText(tostring(o.count or 0))
+      row.count:SetText((o.show and o.count == nil) and "" or tostring(o.count or 0))
       row.count:Show()
       row.tick:SetShown(o.checked and true or false)
       if o.checked then row.boxFill:SetColorTexture(r, g, b, 1); row.box:SetBorderColor(r, g, b, 1)
@@ -572,7 +659,7 @@ function T.PaintCheckMenu()
     row.onClick = nil
   end
   Divider()
-  local clear = Row("Clear", 0.5)
+  local clear = Row(spec.clearText or "Clear", 0.5)
   clear.box:Hide(); clear.count:Hide()
   clear.label:ClearAllPoints(); clear.label:SetPoint("LEFT", 10, 0)
   clear.onClick = function() ThenPaint(spec.onClear) end

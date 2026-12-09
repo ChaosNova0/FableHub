@@ -1,4 +1,10 @@
 -- Loot pages (Priorities, Loot history), That's My BIS import and export dialogs and the award window.
+-- Search (UI/Search.lua) opens Loot history with panel:ShowQuery(text, entryId): text in the page's
+-- own search box, "Last 30 days" off, and that entry selected (the accent bar) and scrolled to.
+-- Typing in the box lets go of it.
+-- In the new window, right-clicking a name opens the member menu (UI/MemberMenu.lua):
+-- right-click a Loot history entry for the member who got it (officers' Delete sits under it;
+-- someone no longer in the guild roster gets Delete only, as in the old window).
 
 local _, ns = ...
 local UI, T, P, L = ns.UI, ns.Theme, ns.Perms, ns.Loot
@@ -544,6 +550,7 @@ end)
 ------------------------------------------------------------------------
 ns.RegisterPanel("priorities", "Priorities", nil, function(panel)
   local mode, filterText = "player", ""
+  UI.PageHeader(panel, "Priorities")
   local selected -- person id in the player view
 
   local search = T.SearchBox(panel, 200, "Search player or item", function(t) filterText = t; panel:Refresh() end)
@@ -1111,8 +1118,14 @@ end, "lootgroup")
 ------------------------------------------------------------------------
 ns.RegisterPanel("loothistory", "Loot history", nil, function(panel)
   local filterText, recentOnly = "", false
+  local chosenEntry, reveal, settingQuery = nil, false, false -- an entry opened from search
+  UI.PageHeader(panel, "Loot history")
 
-  local search = T.SearchBox(panel, 200, "Search item or player", function(t) filterText = t; panel:Refresh() end)
+  local search = T.SearchBox(panel, 200, "Search item or player", function(t)
+    filterText = t
+    if not settingQuery then chosenEntry = nil end -- (typing lets go of an entry opened from search)
+    panel:Refresh()
+  end)
   search:SetPoint("TOPLEFT", 0, 0)
   local recent = T.Toggle(panel, "Last 30 days", function(v) recentOnly = v; panel:Refresh() end)
   recent:SetPoint("LEFT", search, "RIGHT", 14, 0)
@@ -1291,6 +1304,7 @@ ns.RegisterPanel("loothistory", "Loot history", nil, function(panel)
   list.sortCol, list.sortAsc = 1, false
   list:SetPoint("TOPLEFT", 0, -34)
   list:SetPoint("BOTTOMRIGHT", 0, 0)
+  panel.list, panel.search, panel.recent = list, search, recent
 
   -- toolbar: search row, then the officers' add row; wraps when narrow
   local function Officer() return addRow:IsShown() end
@@ -1318,7 +1332,8 @@ ns.RegisterPanel("loothistory", "Loot history", nil, function(panel)
     local cutoff = ns.Now() - 30 * 86400
     for _, e in ipairs(L.Entries()) do
       local info_ = L.ItemInfo(e.item)
-      local iname = info_ and info_.name or ""
+      -- (a name this computer has seen before, while the game loads the item)
+      local iname = (info_ and info_.name) or (ns.Search and ns.Search.KnownItem(e.item)) or ""
       local nm = ns.ShortName(e.to)
       if (not recentOnly or (e.at or 0) >= cutoff)
         and (filterText == "" or iname:lower():find(filterText, 1, true) or nm:lower():find(filterText, 1, true)) then
@@ -1332,18 +1347,48 @@ ns.RegisterPanel("loothistory", "Loot history", nil, function(panel)
             tt:AddLine(("Received by %s on %s"):format(nm, date("%d %b %Y %H:%M", e.at)), 0.8, 0.8, 0.8)
             if e.note then tt:AddLine(e.note, 0.7, 0.7, 0.7) end
             tt:AddLine("Recorded by " .. ns.ShortName(e.by), 0.6, 0.6, 0.6)
-            if canEdit then tt:AddLine("Right-click to delete", 0.6, 0.6, 0.6) end
+            if UI.NEW and ns.roster[e.to] then
+              tt:AddLine(canEdit and "Right-click for more, or to delete" or "Right-click for more", 0.6, 0.6, 0.6)
+            elseif canEdit then tt:AddLine("Right-click to delete", 0.6, 0.6, 0.6) end
           end,
           onClick = function(_, button)
-            if button == "RightButton" and canEdit then
-              T.Menu(list, { { text = UI.Colorize("Delete this entry", 0.95, 0.45, 0.4), onClick = function() L.Delete(e) end } }, 160)
+            if button ~= "RightButton" then return end
+            local del = { text = UI.Colorize("Delete this entry", 0.95, 0.45, 0.4), onClick = function() L.Delete(e) end }
+            -- (the new window: the member menu for who got it, with Delete
+            -- under it for officers; the old one, or someone no longer in
+            -- the guild roster: Delete only)
+            if UI.NEW and ns.roster[e.to] then
+              UI.MemberMenu(e.to, canEdit and { del } or nil)
+            elseif canEdit then
+              T.Menu(list, { del }, 160)
             end
           end,
+          selected = chosenEntry ~= nil and e.id == chosenEntry,
         }
       end
     end
     list:SetItems(rows, "No loot recorded yet. Epic drops are recorded automatically while an officer with FableHub is in the raid.")
+    if reveal then
+      for _, it in ipairs(list.items) do
+        if it.selected then list:ScrollToItem(it); break end
+      end
+    end
+    reveal = false
     UI.SetHint(canEdit and "Shift-click an item into the box to add an entry or open the award window." or "Everything awarded in raids, newest first.")
+  end
+
+  -- show what was searched for, with this entry selected and scrolled to
+  -- (Last 30 days, which could hide it, is turned off)
+  function panel:ShowQuery(text, id)
+    text = tostring(text or "")
+    recentOnly = false
+    recent:SetChecked(false)
+    settingQuery = true
+    search:SetText(text)
+    settingQuery = false
+    filterText = text:lower()
+    chosenEntry, reveal = id, id ~= nil
+    panel:Refresh()
   end
 end, "lootgroup")
 
