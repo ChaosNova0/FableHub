@@ -1,17 +1,21 @@
-# FableHub 0.34.0
+# FableHub 0.35.0
 
 ### Install
 1. Close the game, then delete your old `Interface\AddOns\FableHub` folder.
 2. Unzip so that `Interface\AddOns\FableHub\FableHub.toc` exists.
 3. Your settings and guild data are kept.
 
-It syncs with 0.32.x and 0.33.x as normal, but please everyone update: older versions don't receive the Guild Master's list of who may see each bank tab, and 0.33.1 can get stuck on an old copy of a tab.
+It syncs with 0.26.x and newer as normal.
 
-### Fixed: guild bank contents stopped updating
-- A tab now updates when someone of a lower rank opens the bank, as long as the copy you have is over an hour old. In 0.33.1 it only updated from your own rank or higher.
+This is a behind-the-scenes release getting FableHub ready for 1.0. Nothing looks different.
 
-### Fixed: FableHub couldn't learn who may see each bank tab
-- The game doesn't let addons read another rank's bank permissions directly, so the Guild Master's list always came out wrong and was thrown away.
-- **Guild Master:** open **Guild Control → Bank Tab Permissions** and click through every rank once. FableHub reads each rank as you look at it and shares the list a few seconds after you finish. Do it again after changing who may see a tab.
-- Once the list is shared, each bank tab goes to every rank allowed to see it, no matter who opened the bank.
-- `/fhub bug` now shows whether the list has arrived, and for the Guild Master, how many ranks have been looked at.
+### Fixed
+- Coming back after three months or more away no longer wipes your own guild's saved data. Only guilds you haven't opened for 90 days are tidied away.
+- When your old realm-named data is moved over, its backup is now really kept for 90 days.
+- A damaged saved data file no longer causes errors at login. The broken parts are dropped and refill from guildmates.
+- A guildmate's FableHub version shown on the roster can only be changed by that guildmate.
+- Fake version numbers can no longer hide the "a newer FableHub is out" notice.
+- A guildmate with a modified game can no longer stall sharing for everyone by flooding half-finished messages.
+
+### New
+- `/fhub bug` shows which FableHub version last ran on your account.

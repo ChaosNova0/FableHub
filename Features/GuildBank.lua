@@ -133,8 +133,7 @@ B.MapLooksBroken = MapLooksBroken
 local function G()
   local g = ns.GuildDB()
   if not g then return nil end
-  g.bank = g.bank or {}
-  local b = g.bank
+  local b = ns.TableField(g, "bank")
   -- (src: where the map came from, kept locally and never sent: "own" = the
   -- Guild Master's own read, "gm" = received straight from the Guild Master.
   -- fmt = 2: read alongside Guild Control (0.34.0 on). A map saved by 0.33.1
@@ -143,10 +142,10 @@ local function G()
   if b.perm and (MapLooksBroken(b.perm) or (b.perm.src ~= "own" and b.perm.src ~= "gm") or b.perm.fmt ~= 2) then
     b.perm = nil
   end
-  b.tabs = b.tabs or {}
-  b.logs = b.logs or {}
-  b.requests = b.requests or {}
-  b.requestsGone = b.requestsGone or {}
+  ns.TableField(b, "tabs")
+  ns.TableField(b, "logs")
+  ns.TableField(b, "requests")
+  ns.TableField(b, "requestsGone")
   return b
 end
 B.G = G

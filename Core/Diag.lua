@@ -171,6 +171,7 @@ function D.Report()
   local function add(fmt, ...) L[#L + 1] = select("#", ...) > 0 and fmt:format(...) or fmt end
 
   add("FableHub %s report  -  %s", ns.VERSION or "?", date("%Y-%m-%d %H:%M"))
+  add("Last version run here: %s", ns.previousVersion or "none (first run, or before 0.35)")
   add("")
 
   -- client

@@ -6,6 +6,20 @@
 --   so nothing about it is synced. Someone who rejoins just has the mark cleared.
 -- Records for characters outside the roster are refused by the sync code
 -- (ns.StoreSummaries / the record handlers), so forgotten data doesn't come back.
+--
+-- Other guilds' saved data (FableHubDB.guilds[guildKey], e.g. an alt's old
+-- guild, or the old realm-named tables Migrate.lua keeps as a backup): each
+-- table's g.lastSeen is when it was last opened (time(), stamped by Core.lua
+-- ns.GuildDB). A table not opened for GUILD_KEEP_DAYS is dropped, once a
+-- session after login. For an old realm-named table, Migrate.lua's
+-- old.migratedAt / old.migrateSkipped (time()) count as opened too: its
+-- backup is kept GUILD_KEEP_DAYS after the move, even for a player back after
+-- a longer break (Migrate leaves lastSeen alone, so lastSeen alone would drop
+-- it straight after moving it). One without any of these is stamped with now,
+-- never dropped then. The current guild's table is never dropped, and nothing
+-- is dropped while the current guild (or its faction) isn't known yet. (Up to
+-- 0.34 this ran in InitDB, before the guild was known, so it could drop your
+-- own guild's data after a long break.)
 
 local _, ns = ...
 local C = {}
@@ -16,6 +30,7 @@ C.CHECK_EVERY = 300            -- look at the roster at most every 5 minutes
 C.LOOT_KEEP_DAYS = 365         -- loot history older than this is dropped
 C.ITEM_INDEX_MAX = 20000       -- item names cache (account-wide): trim above this...
 C.ITEM_INDEX_TRIM = 15000      -- ...down to this, keeping items still in use
+C.GUILD_KEEP_DAYS = 90         -- another guild's saved data unused this long is dropped
 
 -- per-member tables keyed by character key
 local MEMBER_TABLES = { "members", "partials", "addonUsers", "alts", "whisperNames", "owner" }
@@ -142,6 +157,36 @@ function C.TrimItemIndex()
   return n
 end
 
+-- Drops other guilds' tables unused for GUILD_KEEP_DAYS (see the header).
+-- Returns the number dropped.
+function C.PruneGuilds()
+  local guilds = FableHubDB and FableHubDB.guilds
+  local current = ns.GuildKey()
+  -- (a key ending in "||": the faction isn't known yet, so it isn't the
+  -- table's real key)
+  if type(guilds) ~= "table" or not current or current:sub(-2) == "||" then return 0 end
+  local now = time() -- (lastSeen is stamped with time(); local data only)
+  local n = 0
+  for gk, g in pairs(guilds) do
+    if gk ~= current and type(g) == "table" then
+      local used = type(g.lastSeen) == "number" and g.lastSeen or nil
+      -- (a move or skip by Migrate.lua counts as a visit: see the header)
+      local moved, skipped = g.migratedAt, g.migrateSkipped
+      if type(moved) == "number" and (not used or moved > used) then used = moved end
+      if type(skipped) == "number" and (not used or skipped > used) then used = skipped end
+      -- (none yet, or a time ahead of now from a wrong clock: counts from now)
+      if not used or used > now then
+        g.lastSeen = now
+      elseif now - used > C.GUILD_KEEP_DAYS * 86400 then
+        guilds[gk] = nil
+        n = n + 1
+      end
+    end
+  end
+  if n > 0 then ns.Debug(("cleanup: dropped %d other guild(s)' data unused for %d days"):format(n, C.GUILD_KEEP_DAYS)) end
+  return n
+end
+
 local lastCheck = -math.huge
 ns.On("ROSTER_CHANGED", function()
   local t = GetTime()
@@ -157,6 +202,7 @@ ns.On("LOGIN", function()
   C_Timer.After(60, function()
     local g = ns.GuildDB()
     if g then C.AgeLoot(g) end
+    C.PruneGuilds()
     C.TrimItemIndex()
   end)
 end)

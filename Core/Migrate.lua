@@ -19,8 +19,9 @@
 --                  commonest realm after "-" in FableHubDB.chars' keys (only
 --                  ever written by our own client: a character whose guild
 --                  table has gone, or who had none) and FableHubDB.realms.
---                  (It runs before Core.lua tidies away guild tables not
---                  visited for 90 days, so their names still count.)
+--                  (Guild tables not visited for 90 days are only tidied
+--                  away later, after login, by Cleanup.lua C.PruneGuilds,
+--                  so their names still count here.)
 --   guild step     the realm in the old table's own name, and the commonest
 --                  realms after "-" in its knownRoster and addonUsers keys
 --                  (our own guild roster and the members who said hello),
@@ -86,8 +87,10 @@
 --     (data of features since removed) stays in the old table.
 --   * the old table is kept untouched as a backup, apart from
 --     old.migratedTo = the new key and old.migratedAt = time(). Its lastSeen
---     isn't changed, so the usual cleanup of guilds not visited for 90 days
---     (Core.lua InitDB) removes it. The moved table's own realm is
+--     isn't changed; the usual cleanup of guilds not visited for 90 days
+--     (Cleanup.lua C.PruneGuilds) counts the later of lastSeen, migratedAt
+--     and migrateSkipped, so the backup is removed 90 days after the move
+--     (or skip), even for a player back after a longer break. The moved table's own realm is
 --     remembered as one of ours (ns.LearnRealm); a skipped one's isn't. The
 --     new table notes
 --       g.migratedFrom[old key] = time()

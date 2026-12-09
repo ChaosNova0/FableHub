@@ -1705,6 +1705,18 @@ function C.Forget(key)
   CheckDone(s)
 end
 
+-- How big this file's in-memory tables are (ns._sizes in Comm.lua, a
+-- diagnostics hook for the test suite): plain counts into `out`.
+function C.Sizes(out, count)
+  out.badRelays = count(badRelays)
+  out.relaySess = count(relaySess)
+  out.lastD = count(lastD)
+  out.bucketOf = count(bucketOf)
+  out.heardSums = count(heardSums)
+  out.sessExpect = sess and count(sess.expect) or 0
+  out.sessLists = sess and count(sess.lists) or 0
+end
+
 ns.On("LOGIN", function()
   C_Timer.NewTicker(IDLE_TICK, function()
     IdleCheck()

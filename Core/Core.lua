@@ -2,7 +2,7 @@
 -- Core: namespace, saved data, events, shared helpers.
 
 local ADDON, ns = ...
-ns.VERSION = "0.34.0"
+ns.VERSION = "0.35.0"
 -- The sync format. Clients only take records, hashes and deltas from members
 -- on the same protocol; any future change to the wire format bumps it.
 ns.PROTOCOL = 2
@@ -387,11 +387,16 @@ end
 --   FableHubDB.guilds is keyed "<guild name>||<faction>" (the middle part was
 --     the guild's realm before the game stopped reporting it; Migrate.lua
 --     moves those tables over).
+--   FableHubDB.guilds[guildKey].lastSeen = time() it was last opened
+--     (Cleanup.lua drops other guilds' tables not opened for 90 days)
 --   FableHubDB.dbVersion: 2 = keys without a realm (Migrate.lua's account step done)
+--   FableHubDB.lastVersion = the FableHub version that last logged in here
+--     (the one before this session's is kept in ns.previousVersion)
+--   FableHubDB.settings.colWidths / listCols: at most MAX_LIST_IDS list ids
 ------------------------------------------------------------------------
 local DB_VERSION = 2
 
-local STALE_GUILD = 90 * 86400 -- forget a guild's data after 90 days without visiting it
+local MAX_LIST_IDS = 50         -- lists whose column widths / choices are kept
 
 -- Data of features since removed, dropped from a guild table (every load:
 -- there's nothing left to do after the first). Raid plans (up to 0.32):
@@ -402,17 +407,49 @@ local function DropRemoved(g)
   if type(g.perms) == "table" then g.perms.plans = nil end
 end
 
+-- t[k] as a table: made if missing, replaced if a damaged or hand-edited file
+-- left something else there (which nothing could read anyway)
+function ns.TableField(t, k)
+  if type(t[k]) ~= "table" then t[k] = {} end
+  return t[k]
+end
+local TableField = ns.TableField
+
+-- A guild table's parts that must be tables, and per-member tables whose
+-- entries must be tables: anything else there (a damaged or hand-edited
+-- file) is dropped at load, and each feature fills its table in again.
+local GUILD_TABLES = { "members", "partials", "owner", "addonUsers", "loot", "requests", "announcements",
+  "alts", "bank", "perms", "missing", "events", "signups", "attendance", "tmb" }
+local ENTRY_TABLES = { "members", "partials", "addonUsers", "loot", "requests", "announcements" }
+local function Sanitize(g)
+  for _, name in ipairs(GUILD_TABLES) do
+    if g[name] ~= nil and type(g[name]) ~= "table" then g[name] = nil end
+  end
+  for _, name in ipairs(ENTRY_TABLES) do
+    local t = g[name]
+    if t then for k, v in pairs(t) do if type(v) ~= "table" then t[k] = nil end end end
+  end
+  -- (loot entries are compared by date everywhere)
+  if g.loot then for k, e in pairs(g.loot) do if type(e.at) ~= "number" then g.loot[k] = nil end end end
+  if g.owner then for k, v in pairs(g.owner) do if type(v) ~= "string" then g.owner[k] = nil end end end
+  if g.lastSeen ~= nil and type(g.lastSeen) ~= "number" then g.lastSeen = nil end
+end
+
 local function InitDB()
-  FableHubDB = FableHubDB or {}
+  if type(FableHubDB) ~= "table" then FableHubDB = {} end
   local db = FableHubDB
   -- (saved data with no version yet goes through every step: each does
   -- nothing when there's nothing to move)
-  db.dbVersion = db.dbVersion or 1
-  db.guilds = db.guilds or {}
-  db.settings = db.settings or {}
-  db.chars = db.chars or {} -- your own characters' records, kept even if you change guild
+  if type(db.dbVersion) ~= "number" then db.dbVersion = 1 end
+  TableField(db, "guilds")
+  TableField(db, "settings")
+  TableField(db, "chars") -- your own characters' records, kept even if you change guild
+  for gk, g in pairs(db.guilds) do
+    if type(g) ~= "table" then db.guilds[gk] = nil else Sanitize(g) end
+  end
+  for k, c in pairs(db.chars) do if type(c) ~= "table" then db.chars[k] = nil end end
   -- fresh start for a new data era (see ns.DATA_EPOCH): settings stay
-  if (db.epoch or 1) < ns.DATA_EPOCH then
+  if (tonumber(db.epoch) or 1) < ns.DATA_EPOCH then
     ns.freshStart = next(db.guilds) ~= nil or next(db.chars) ~= nil
     db.guilds, db.chars, db.errors = {}, {}, nil
   end
@@ -425,16 +462,31 @@ local function InitDB()
     if ok then db.dbVersion = DB_VERSION else ns.ReportError("moving saved data: " .. tostring(err)) end
   end
   if ns.Migrate then ns.Migrate.DropOldBackup(db) end
-  -- tidy guilds not visited for a long time (e.g. old characters, beta guilds)
+  -- (guilds not visited for a long time are tidied by Cleanup.lua once the
+  -- current guild is known, so a returning player's own guild is never lost)
   local now = time()
-  for gk, g in pairs(db.guilds) do
-    if not g.lastSeen then g.lastSeen = now
-    elseif now - g.lastSeen > STALE_GUILD then db.guilds[gk] = nil end
+  for _, g in pairs(db.guilds) do
+    if type(g) == "table" and not g.lastSeen then g.lastSeen = now end
   end
   for _, g in pairs(db.guilds) do DropRemoved(g) end
   -- leftovers from removed pages: the Raid plans page's last plan, the
   -- Craftsman's Writs filters
   db.settings.lastPlan, db.settings.writsMineOnly, db.settings.writsGuildOnly = nil, nil, nil
+  -- saved column widths (and column choices): at most MAX_LIST_IDS lists, so
+  -- a bug or a hand-edited file can't make them grow for ever
+  for _, name in ipairs({ "colWidths", "listCols" }) do
+    local t = db.settings[name]
+    if type(t) == "table" then
+      local n = 0
+      for id in pairs(t) do
+        n = n + 1
+        if n > MAX_LIST_IDS then t[id] = nil end
+      end
+    end
+  end
+  -- the FableHub version that ran here before this one (shown in /fhub bug);
+  -- FableHubDB.lastVersion becomes this version at login
+  ns.previousVersion = type(db.lastVersion) == "string" and db.lastVersion or nil
 end
 
 function ns.GuildKey()
@@ -487,8 +539,10 @@ function ns.GuildDB()
     g = { members = {}, addonUsers = {}, partials = {}, owner = {} }
     FableHubDB.guilds[gk] = g
   end
-  g.partials = g.partials or {} -- (saved before 0.25)
-  g.owner = g.owner or {}
+  TableField(g, "members")
+  TableField(g, "addonUsers")
+  TableField(g, "partials") -- (saved before 0.25)
+  TableField(g, "owner")
   if not partialsChecked[g] then
     partialsChecked[g] = true
     -- this guild's data saved under the old realm-keyed name moves over first
@@ -829,6 +883,8 @@ ns.RegisterEvent("PLAYER_LOGIN", function()
   -- global handle for /dump FableHub, on a developer account only
   if ns.IsDeveloper() then FableHub = ns end
   ns.Fire("LOGIN")
+  -- (after everything at login: the version before this one is ns.previousVersion)
+  FableHubDB.lastVersion = ns.VERSION
 end)
 
 ------------------------------------------------------------------------

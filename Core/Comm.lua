@@ -38,6 +38,27 @@
 -- announce the checksum (Hash.lua) of their record's current version in their
 -- hello, record and delta messages, and a copy passed on by someone else must
 -- match the owner's checksum for that version (see HandleFull).
+--
+-- Limits on what other players can make us hold: half-received messages are
+-- capped by parts per type (MAX_PARTS), 16 open per sender, 128 KB per sender
+-- (a sender's oldest go first to make room for their newer ones) and 4 MB
+-- across everyone. Past the 4 MB, a new part pushes out the oldest message of
+-- whoever holds the most, but only when they hold more than the newcomer would
+-- with this part; otherwise the new part is dropped. So members filling it up
+-- on purpose can only push each other out, never a member sending normally.
+-- A half-received message is kept alive only by parts it didn't have yet (or
+-- by its sender starting it over and re-sending it in order, see the
+-- buffering in OnAddonMessage), not by the same part sent again. A sender
+-- matched only by first name has its own allowance, apart from the member it
+-- matched (they can't push that member's messages out). Newer versions heard
+-- of (newerSeen): each member counts toward only the version their latest
+-- hello gave, so the table never holds more versions than members.
+--
+-- Diagnostics hook: ns._sizes() returns a table of plain counts of this
+-- file's in-memory tables (buffers, bufferBytes, present, resolved,
+-- relayUntil, pendingReplays, newerSeen, badForm, wantedRecently, ...) and
+-- Catchup.lua's (C.Sizes: relaySess, lastD, bucketOf, heardSums, ...). Only
+-- the test suite calls it, to check nothing grows without limit.
 
 local _, ns = ...
 local Enc = ns.Encode
@@ -1143,15 +1164,16 @@ local function OwnerLive(key)
 end
 
 -- The checksum a copy of `key`'s version `ts` must have: the owner's, when
--- that's the version they announced; else what a records catch-up expects
--- from `sender` (Catchup.lua, when loaded). nil: nothing to check against
--- (always, when checksums can't be worked out here: Hash.lua H.broken).
-local function ExpectedHash(key, ts, sender)
+-- that's the version they announced; else what our records catch-up expects
+-- for that version (Catchup.lua, when loaded; the same whoever sends it).
+-- nil: nothing to check against (always, when checksums can't be worked out
+-- here: Hash.lua H.broken).
+local function ExpectedHash(key, ts)
   if ns.Hash.broken then return nil end
   local ots, oh = OwnerHash(key)
   if ots == ts then return oh end
   local C = ns.Catchup
-  if C and C.Expect then return C.Expect(key, ts, sender) end
+  if C and C.Expect then return C.Expect(key, ts) end
   return nil
 end
 ns.ExpectedHash = ExpectedHash
@@ -1162,6 +1184,7 @@ function ns.ForgetMemberSync(key, g)
   g = g or ns.GuildDB()
   if g and g.owner then g.owner[key] = nil end
   presentProto[key], helloExact[key], ownerHeardAt[key] = nil, nil, nil
+  ns.ForgetVersion(key)
   local C = ns.Catchup
   if C and C.Forget then
     local ok, err = pcall(C.Forget, key, g)
@@ -1215,10 +1238,28 @@ end
 -- Newer FableHub versions seen in the guild. Told once per version, and only
 -- when an officer or at least two members run it (so one player claiming a
 -- made-up version can't nag everyone).
+-- Each member counts toward only the version their latest hello gave
+-- (newerBy): a member who claims another version is taken off the old one,
+-- and a version nobody claims any more is forgotten. So one member sending
+-- many made-up versions holds one entry at a time, and the table never has
+-- more versions than members (only exact senders get here, see HandleHello).
 local toldNewer = {}
+local newerBy = {}       -- [key] = the newer version that member's latest hello gave
+function ns.ForgetVersion(key)
+  local old = newerBy[key]
+  if not old then return end
+  newerBy[key] = nil
+  local set = newerSeen[old]
+  if set then
+    set[key] = nil
+    if not next(set) then newerSeen[old] = nil end
+  end
+end
 local function NoteVersion(key, ver)
   if not key or not ver or not ver:match("^%d+%.%d+") then return end
+  if newerBy[key] ~= ver then ns.ForgetVersion(key) end
   if VersionNumber(ver) <= VersionNumber(ns.VERSION) then return end
+  newerBy[key] = ver
   newerSeen[ver] = newerSeen[ver] or {}
   newerSeen[ver][key] = true
   local n, officer = 0, false
@@ -1294,14 +1335,28 @@ local function HandleHello(sender, payload, isReply)
   -- ignored: it's shown in the UI and compared.
   local ver = f[2]
   if ver and (#ver > 16 or not ver:match("^%d+%.%d+%.?%d*$")) then ver = nil end
-  ns.present[sender] = ver or "?"
-  if receivingExact and ver then NoteVersion(sender, ver) end
-  local g = ns.GuildDB()
-  if g then
-    g.addonUsers[sender] = { version = ver, seen = ns.Now() }
+  -- What we note about them (shown version, protocol, exact or not): a hello
+  -- not from their exact name (a first-name match, say) can't overwrite what
+  -- one from their exact name told us this session, so someone sharing their
+  -- first name can't change the version shown for them. A member only ever
+  -- heard that way is still noted from it, as before (their record and
+  -- catch-up below work as they always did).
+  local exact = receivingExact and not IsLoose(sender)
+  if exact or not helloExact[sender] then
+    ns.present[sender] = ver or "?"
+    presentProto[sender] = proto
+    helloExact[sender] = exact
   end
-  presentProto[sender] = proto
-  helloExact[sender] = receivingExact
+  if exact and ver then NoteVersion(sender, ver) end
+  -- the saved "uses FableHub" note: only from senders matched exactly to a
+  -- roster member (a first-name match can't speak for them, and a stranger's
+  -- name isn't kept), and a hello without a valid version keeps the one we
+  -- had rather than wiping it
+  local g = ns.GuildDB()
+  if g and receivingExact and not IsLoose(sender) and (not next(ns.roster) or ns.roster[sender]) then
+    local old = g.addonUsers[sender]
+    g.addonUsers[sender] = { version = ver or (type(old) == "table" and old.version) or nil, seen = ns.Now() }
+  end
   DropRelayCache()
   -- catch-up answers of theirs that arrived before this hello (see RelayGate)
   FlushReplays(sender)
@@ -1609,7 +1664,7 @@ local function HandleFull(sender, payload)
   local exp, shared
   if IsOfficerSender(sender) then
     if not OfficerCopyOK(key, rec.ts) then return end
-    exp = ExpectedHash(key, rec.ts, sender)
+    exp = ExpectedHash(key, rec.ts)
   else
     exp = CatchupAccepts(sender, key, rec.ts)
     if exp then
@@ -1755,6 +1810,67 @@ local MAX_PARTS = { F = MAX_RECORD_PARTS, E = 16, T = 8, D = 2, s = 80, x = 40, 
 local DEFAULT_PARTS = 8
 local MAX_BUFFERS = 16 -- half-received messages per sender
 local BUFFER_MAX = 900 -- a half-received message is dropped this long after its first part (or its restart)
+-- Bytes held in half-received messages: per sender (B alone allows 400 parts,
+-- so 16 of them would be about 1.5 MB) and across everyone. The biggest real
+-- message, B at 400 parts of CHUNK bytes, holds about 92 KB here (payloads
+-- only), so one fits in a sender's allowance with room to spare. Running
+-- totals, kept by OnAddonMessage / DropBuffer, so no part makes us count them
+-- again. Keyed by the buffer's owner: the sender's key, or key .. "~" for a
+-- sender matched only by first name (an allowance apart from the member's).
+local MAX_SENDER_BYTES = 128 * 1024
+local MAX_BUFFER_BYTES = 4 * 1024 * 1024
+local bufferBytes = 0     -- all buffers
+local senderBytes = {}    -- [owner] = bytes in their buffers
+local senderBuffers = {}  -- [owner] = how many buffers they have open
+
+local function DropBuffer(bkey)
+  local buf = buffers[bkey]
+  if not buf then return end
+  buffers[bkey] = nil
+  local s = buf.sender
+  bufferBytes = bufferBytes - buf.bytes
+  local b = (senderBytes[s] or 0) - buf.bytes
+  senderBytes[s] = b > 0 and b or nil
+  local n = (senderBuffers[s] or 0) - 1
+  senderBuffers[s] = n > 0 and n or nil
+end
+
+-- the oldest half-received message of `owner`'s other than `keep` (nil: none)
+local function OldestBuffer(owner, keep)
+  local oldKey, oldFirst
+  for k, b in pairs(buffers) do
+    if b.sender == owner and k ~= keep and (not oldFirst or b.first < oldFirst) then
+      oldKey, oldFirst = k, b.first
+    end
+  end
+  return oldKey
+end
+
+-- make room for `size` more bytes from `owner` (into the buffer `keep`):
+-- their oldest other half-received messages go first. Past everyone's total,
+-- the oldest message of whoever holds the most goes, but only while they hold
+-- more than `owner` would with this part (so only the biggest holders lose
+-- out, and a member sending normally is never pushed out by them). False: no
+-- room (the part is dropped).
+local function BufferRoom(owner, size, keep)
+  while (senderBytes[owner] or 0) + size > MAX_SENDER_BYTES do
+    local oldKey = OldestBuffer(owner, keep)
+    if not oldKey then return false end
+    DropBuffer(oldKey)
+  end
+  while bufferBytes + size > MAX_BUFFER_BYTES do
+    local after = (senderBytes[owner] or 0) + size
+    local big, bigBytes
+    for o, n in pairs(senderBytes) do
+      if not bigBytes or n > bigBytes then big, bigBytes = o, n end
+    end
+    if not big or bigBytes <= after then return false end
+    local oldKey = OldestBuffer(big)
+    if not oldKey then return false end
+    DropBuffer(oldKey)
+  end
+  return true
+end
 
 -- Catch-up requests make the answering member re-send a lot: answer each
 -- member's request of a kind at most once per DIGEST_GAP seconds, so a
@@ -1953,35 +2069,51 @@ function ns.OnAddonMessage(prefix, text, channel, sender)
      or msgType == "E" or msgType == "T" or CATCHUP_TYPES[msgType] ~= nil) then return end
 
   -- (a sender matched only by first name gets buffers of their own, so their
-  -- parts never mix into the real member's message)
+  -- parts never mix into the real member's message, and an allowance of their
+  -- own, "~", so they can't push the real member's messages out)
+  local owner = loose and (sender .. "~") or sender
   local bkey = sender .. "#" .. channel .. "#" .. (loose and "~" or "") .. id
   local buf = buffers[bkey]
-  if not buf then
-    local open = 0
-    for k in pairs(buffers) do if k:sub(1, #sender + 1) == sender .. "#" then open = open + 1 end end
-    if open >= MAX_BUFFERS then return end
-    buf = { total = total, parts = {}, got = 0, t = GetTime(), first = GetTime(), msgType = msgType, restarts = 0 }
-    buffers[bkey] = buf
-  end
   -- every part must agree on the total, or the message could complete with a gap
-  if total ~= buf.total then return end
-  -- (dropped a minute after its latest part: a long message takes longer
-  -- than that to arrive at about one part a second. Parts we already have
-  -- count too: a message held up mid-way goes again from its first part,
-  -- see Restart)
-  buf.t = GetTime()
-  -- (its first part again: the message started over, and gets BUFFER_MAX
-  -- from now, twice at most)
-  if part == 1 and buf.parts[1] and buf.restarts < 2 then
-    buf.restarts = buf.restarts + 1
-    buf.first = buf.t
+  if buf and total ~= buf.total then return end
+  if not buf and (senderBuffers[owner] or 0) >= MAX_BUFFERS then return end
+  -- (a part that would take this sender, or everyone, over the byte limits:
+  -- see BufferRoom)
+  local isNew = not (buf and buf.parts[part])
+  local size = isNew and #payload or 0
+  if size > 0 and not BufferRoom(owner, size, bkey) then return end
+  local now = GetTime()
+  if not buf then
+    buf = { total = total, parts = {}, got = 0, t = now, first = now, msgType = msgType, restarts = 0,
+            sender = owner, bytes = 0 }
+    buffers[bkey] = buf
+    senderBuffers[owner] = (senderBuffers[owner] or 0) + 1
   end
-  if not buf.parts[part] then
+  -- (dropped a minute after its latest new part: a long message takes longer
+  -- than that to arrive at about one part a second. A part we already have
+  -- doesn't count, so nobody can keep a message open by sending the same part
+  -- again, except when the message started over: a message held up mid-way
+  -- goes again from its first part (see Restart), and those parts, arriving
+  -- in order from the first, count until it gets past where it was.)
+  if isNew then
+    buf.t, buf.resend = now, nil
+  elseif part == 1 and buf.restarts < 2 then
+    -- (its first part again: the message started over, and gets BUFFER_MAX
+    -- from now, twice at most)
+    buf.restarts = buf.restarts + 1
+    buf.first, buf.t, buf.resend = now, now, 1
+  elseif buf.resend and part == buf.resend + 1 then
+    buf.t, buf.resend = now, part
+  end
+  if isNew then
     buf.parts[part] = payload
     buf.got = buf.got + 1
+    buf.bytes = buf.bytes + size
+    bufferBytes = bufferBytes + size
+    senderBytes[owner] = (senderBytes[owner] or 0) + size
   end
   if buf.got == buf.total then
-    buffers[bkey] = nil
+    DropBuffer(bkey)
     Dispatch(sender, buf.msgType, table.concat(buf.parts), nil, channel, loose)
   end
 end
@@ -2127,7 +2259,7 @@ ns.On("LOGIN", function()
   C_Timer.NewTicker(30, function()
     local now = GetTime()
     for k, buf in pairs(buffers) do
-      if now - buf.t > 60 or now - buf.first > BUFFER_MAX then buffers[k] = nil end
+      if now - buf.t > 60 or now - buf.first > BUFFER_MAX then DropBuffer(k) end
     end
     for k, t in pairs(lastDigest) do if now - t > DIGEST_GAP then lastDigest[k] = nil end end
     for k, t in pairs(answeredAt) do if now - t > ANSWER_GAP then answeredAt[k] = nil end end
@@ -2156,6 +2288,39 @@ ns.RegisterEvent("PLAYER_GUILD_UPDATE", function()
 end)
 
 ns.RegisterEvent("CHAT_MSG_ADDON", ns.OnAddonMessage)
+
+-- Diagnostics hook (see the header): how many entries the in-memory tables of
+-- this file and Catchup.lua hold right now. Plain counts, worked out only when
+-- asked; nothing in the addon calls it.
+local function Count(t)
+  local n = 0
+  for _ in pairs(t) do n = n + 1 end
+  return n
+end
+function ns._sizes()
+  local replays = 0
+  for _, list in pairs(pendingReplays) do replays = replays + #list end
+  local newerKeys = 0
+  for _, set in pairs(newerSeen) do newerKeys = newerKeys + Count(set) end
+  local out = {
+    buffers = Count(buffers), bufferBytes = bufferBytes,
+    senderBytes = Count(senderBytes), senderBuffers = Count(senderBuffers),
+    sendQueue = #sendQueue, waitingSig = Count(waitingSig), waitingRecord = Count(waitingRecord),
+    startedIds = Count(startedIds), sentForm = Count(sentForm), partAt = Count(partAt),
+    present = Count(ns.present), resolved = Count(resolved), resolvedHow = Count(resolvedHow),
+    looseFrom = Count(looseFrom), badForm = Count(badForm), recentWhisper = Count(recentWhisper),
+    relayUntil = Count(relayUntil), pendingReplays = Count(pendingReplays), pendingReplayItems = replays,
+    newerSeen = Count(newerSeen), newerSeenKeys = newerKeys, newerBy = Count(newerBy), toldNewer = Count(toldNewer),
+    helloAnswered = Count(helloAnswered), wantedRecently = Count(wantedRecently), wantSeen = Count(wantSeen),
+    wantFrom = Count(wantFrom), reassertFrom = Count(reassertFrom), presentProto = Count(presentProto),
+    helloExact = Count(helloExact), ownerHeardAt = Count(ownerHeardAt), answeredAt = Count(answeredAt),
+    answerCounted = Count(answerCounted), lastDeltaAt = Count(lastDeltaAt), deltaBlocked = Count(deltaBlocked),
+    lastDigest = Count(lastDigest), answerPending = Count(answerPending), lastSendTo = Count(lastSendTo),
+  }
+  local C = ns.Catchup
+  if C and C.Sizes then C.Sizes(out, Count) end
+  return out
+end
 
 -- What Catchup.lua (the records catch-up, loaded next) shares with this file
 ns.CommInternal = {

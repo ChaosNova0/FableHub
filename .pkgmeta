@@ -9,6 +9,7 @@ manual-changelog:
 
 ignore:
   - tests
+  - docs
   - CLAUDE.md
   - .claude
   - .github

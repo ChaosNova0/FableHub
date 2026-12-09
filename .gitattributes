@@ -9,3 +9,4 @@ CLAUDE.md export-ignore
 .claude/ export-ignore
 .github/ export-ignore
 .pkgmeta export-ignore
+docs/ export-ignore

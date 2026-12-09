@@ -34,6 +34,7 @@
     "LOOT_ITEM_PUSHED_SELF",
     "LOOT_ITEM_SELF",
     "LOOT_ITEM_SELF_MULTIPLE",
+    "FableHub",
     "FableHubDB",
     "FableHubFrame",
     "FableHubMinimapButton",
