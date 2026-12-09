@@ -2,7 +2,7 @@
 
 **Guild management for WoW: Forever, built for the guild *Fable OCE*.**
 
-![Version](https://img.shields.io/badge/version-0.33.1-c9a26b) ![Client](https://img.shields.io/badge/client-WoW%3A%20Forever-555) ![Status](https://img.shields.io/badge/status-launch%20build-green) ![License](https://img.shields.io/badge/license-MIT-blue)
+![Version](https://img.shields.io/badge/version-0.34.0-c9a26b) ![Client](https://img.shields.io/badge/client-WoW%3A%20Forever-555) ![Status](https://img.shields.io/badge/status-launch%20build-green) ![License](https://img.shields.io/badge/license-MIT-blue)
 
 FableHub puts the guild's organisation in one in-game window: who's who, who can craft what, raid nights and sign-ups, ready checks, loot priorities and the guild bank. Everything travels between guildmates over the game's hidden addon channel. There's no website, bot or account, and nothing leaves the game.
 
@@ -106,7 +106,7 @@ FableHub is useful once a few guildmates have it, and more so once an officer do
    | Ask the bank | ask for guild bank items (every rank by default) |
 
    Features you don't change follow the officer ranks. The Guild Master can always use everything.
-3. **Open the guild bank once** with FableHub running, so it learns which ranks may view each tab.
+3. **Open Guild Control → Bank Tab Permissions and click through every rank** with FableHub running, so it learns which ranks may view each tab. Do it again after changing who may see a tab. `/fhub bug` shows how many ranks it has seen.
 4. **Officers: import That's My BIS** under Loot → Priorities.
 
 ---

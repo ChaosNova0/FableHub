@@ -273,6 +273,15 @@ function D.Report()
     add("Members %d (%d partial, %d summaries heard), raid nights %d, sign-ups %d, loot %d, craft requests %d, alts %d, bank tabs %d",
       Count(g.members), Count(g.partials), ns.SummariesHeard and ns.SummariesHeard() or 0, Count(g.events), signups, Count(g.loot), Count(g.requests), Count(g.alts),
       Count(g.bank and g.bank.tabs))
+    -- who may see which bank tab (the Guild Master's map, see GuildBank.lua)
+    local perm, GB = g.bank and g.bank.perm, ns.GuildBank
+    local mapText = perm and ("from " .. (perm.src == "own" and "you" or "the Guild Master") .. ", "
+      .. date("%Y-%m-%d %H:%M", perm.ts or 0)) or "none yet"
+    if P and P.IsGuildMaster() and GB and GB.DraftStatus then
+      local done, total = GB.DraftStatus()
+      mapText = mapText .. string.format("  (Guild Control > Bank Tab Permissions: %d of %d ranks looked at)", done, total)
+    end
+    add("Bank tab permissions: %s", mapText)
   else
     add("No guild data (not in a guild?)")
   end

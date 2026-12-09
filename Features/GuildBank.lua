@@ -3,15 +3,21 @@
 -- Addons can only read the bank while someone has it open at a guild banker,
 -- so every member's FableHub saves a copy of the tabs they can see when they
 -- open it, and shares it. The game's own tab permissions decide who gets what:
---   * the Guild Master's FableHub reads which ranks may view each tab (only the
---     Guild Master's client can read that for every rank) and shares the map;
+--   * the Guild Master's FableHub reads which ranks may view each tab and
+--     shares the map. Addons can't pick a rank to read (GuildControlSetRank is
+--     Blizzard-only, so the game refuses it from an addon and every rank
+--     reads the same), so it's read alongside the game's own Guild Control window: each
+--     time the Guild Master looks at a rank under Bank Tab Permissions, that
+--     rank's answers are noted (g.bank.permDraft, see ReadShownRank). Once
+--     every rank below the Guild Master has been looked at, the map is built
+--     and shared. Only the Guild Master's client can read other ranks;
 --   * tabs and their logs (1-8) are only ever sent privately (addon whisper),
 --     one copy to each online FableHub user whose rank may view the tab, so
 --     nobody else's addon ever receives them. Only the gold log (tab 0) and the
 --     gold go to the whole guild. A newer copy of a tab waiting to go to a
 --     member replaces the older one, so at most one copy of each tab and log
 --     per member waits in the send queue (the queue's throttle paces them).
--- Until the Guild Master has opened the bank once with FableHub, restricted-ness
+-- Until the Guild Master has looked at every rank that way, restricted-ness
 -- is unknown, so tabs only go to members of the same rank or higher than the
 -- person who read them. A map that looks like a failed read counts as unknown
 -- too (see MapLooksBroken).
@@ -28,7 +34,8 @@
 --      since, and with no working map we'd never hear of it).
 --      Only recorded when the roster and the game agree on our rank (a
 --      promotion the roster hasn't caught up with yet records nothing).
---   3. the Guild Master's map.
+--   3. the Guild Master's map, while the guild has as many ranks as when it
+--      was made (ranks added or removed shift the rank numbers).
 --   4. no map: unknown, so each copy decides for itself (below).
 -- Every copy (each tab and each log separately) keeps `rank`: the guild rank
 -- of whoever read it at the banker, worked out by us when it reached us (or
@@ -46,10 +53,15 @@
 --     rank may view the tab, or, when 1-3 don't say, if the receiver is the
 --     same rank or higher than the copy's reader.
 --   * we take a received copy only if its reader is a guild member whose rank
---     may view the tab (with no map: anyone), and we may hold it. It doesn't
---     replace a copy read by a higher rank unless the new reader's rank is
---     known to view the tab (so made-up contents from a lower rank can't push
---     out a real read).
+--     may view the tab (with no map: anyone), and we may hold it. A copy
+--     read by a lower rank replaces one read by a higher rank only if that
+--     lower rank is known to view the tab, or the copy we hold is older than
+--     B.LOWER_REPLACE_AGE (so made-up contents can't keep pushing out fresh
+--     real reads, but with no map tabs still update from any rank's visit).
+--     A copy we hold dated in the future counts as dated now.
+--   * a copy's reader rank only ever moves to a higher rank: when the
+--     roster says its reader is now a higher rank than we noted (a
+--     promotion our roster hadn't caught up with), it's raised to match.
 --   * copies this character may not hold (say an officer alt's, on a
 --     low-rank character of the same account) are dropped once our rank is
 --     known, and whenever the map or our rank changes.
@@ -66,7 +78,11 @@
 --   logs  = { [tab] = { ts, by, rank, entries = { { k, who, id, n, at } } } }   tab 0 = gold log
 --     (rank: the reader's guild rank, see above; local only, never sent)
 --   money = { v, ts, by },
---   perm  = { ts, by, ranks, tabs, view = { [tab] = { [rankIndex] = true } } },
+--   perm  = { ts, by, ranks, tabs, view = { [tab] = { [rankIndex] = true } }, src, fmt },
+--     (src "own" / "gm" and fmt = 2 are local only, see G)
+--   permDraft = { [rankIndex] = { name, tabs, ts, view = { [tab] = true } } }
+--     Guild Master only, local only: each rank's answers as last shown in
+--     Guild Control (see ReadShownRank)
 --   seen  = { [tab] = { [rankIndex] = { ok = true/false, ts } } }   local only, see above
 --   requests = { [id] = { id, by, item, qty, note, status, ts, actor, created } },
 --   requestsGone = { [id] = ts of the change that handled or cancelled it },
@@ -91,26 +107,23 @@ B.KEEP_DONE = 7 * 86400
 B.EXPIRE_OPEN = 30 * 86400 -- open requests nobody answered are dropped after this
 B.GONE_KEEP = B.EXPIRE_OPEN + 86400 -- cleared ids are remembered this long after they finished
 B.SEEN_MAX_AGE = 7 * 86400 -- what the game showed us at the banker counts this long
+B.LOWER_REPLACE_AGE = 3600 -- a lower rank's read replaces a higher rank's once that's this old (see Store)
+B.MAP_SETTLE = 3 -- seconds after the Guild Master's last rank click in Guild Control before the map is built
 B.OWN_READ_CLAIM = 600 -- a read of ours from before the roster loaded gets our rank this long after
 
--- A permission map where every rank but the Guild Master has the same answer
--- on every tab isn't trusted: it's what a failed read looks like. On Forever
--- the Guild Master's client can read the same rank for every rank (see
--- B.ReadPermissions), which gives all-no or all-yes for every rank alike. A
--- guild whose ranks really all see the same tabs only loses the map (what the
--- game shows each rank, and the rank of whoever read a copy, still decide), as
--- does a guild with a single rank below the Guild Master. Rank and tab counts
--- the game can't have also count as broken. Such a map is never saved, sent
--- or taken, and one saved earlier is dropped.
+-- A permission map isn't trusted if its rank or tab counts are ones the game
+-- can't have, or if no rank but the Guild Master may view any tab (that's
+-- what a failed read looks like, and no guild sets its bank up that way).
+-- Every rank seeing every tab is fine: it's how many guilds have it. Such a
+-- map is never saved, sent or taken, and one saved earlier is dropped.
 local function MapLooksBroken(p)
   if type(p) ~= "table" or type(p.view) ~= "table" then return true end
   local ranks, tabs = tonumber(p.ranks) or 0, tonumber(p.tabs) or 0
   if ranks < 2 or ranks > 10 or tabs < 1 or tabs > B.MAX_TABS then return true end
   for tab = 1, tabs do
     local row = p.view[tab]
-    local first = (type(row) == "table" and row[1]) and true or false
-    for r = 2, ranks - 1 do
-      if ((type(row) == "table" and row[r]) and true or false) ~= first then return false end
+    for r = 1, ranks - 1 do
+      if type(row) == "table" and row[r] then return false end
     end
   end
   return true
@@ -124,9 +137,12 @@ local function G()
   local b = g.bank
   -- (src: where the map came from, kept locally and never sent: "own" = the
   -- Guild Master's own read, "gm" = received straight from the Guild Master.
-  -- A map saved by 0.33.0 or earlier has none: it may have been passed on by
-  -- an officer, so it's dropped once and refills from the Guild Master)
-  if b.perm and (MapLooksBroken(b.perm) or (b.perm.src ~= "own" and b.perm.src ~= "gm")) then b.perm = nil end
+  -- fmt = 2: read alongside Guild Control (0.34.0 on). A map saved by 0.33.1
+  -- or earlier came from the old read that gave every rank the same answer,
+  -- so it's dropped once and refills from the Guild Master)
+  if b.perm and (MapLooksBroken(b.perm) or (b.perm.src ~= "own" and b.perm.src ~= "gm") or b.perm.fmt ~= 2) then
+    b.perm = nil
+  end
   b.tabs = b.tabs or {}
   b.logs = b.logs or {}
   b.requests = b.requests or {}
@@ -177,6 +193,10 @@ local function RankMayView(tab, rank)
   if seen ~= nil then return seen end
   local b = G()
   local view = b and b.perm and b.perm.view
+  -- (ranks added or removed since the map was made: its rank numbers may
+  -- point at different ranks now, so it says nothing until it's read again)
+  local nowRanks = GuildControlGetNumRanks and GuildControlGetNumRanks()
+  if view and type(nowRanks) == "number" and nowRanks > 0 and nowRanks ~= b.perm.ranks then view = nil end
   if view then return (view[tab] and view[tab][rank]) and true or false end
   return nil
 end
@@ -227,47 +247,43 @@ local function EncodePerm(p)
     parts[#parts + 1] = tab .. ":" .. table.concat(rs, ".")
   end
   table.sort(parts)
-  return table.concat({ "1", Enc.ToB36(p.ts or 0), Safe(p.by), tostring(p.ranks or 0), tostring(p.tabs or 0),
+  -- ("2": read alongside Guild Control. 0.33.1 and earlier only take "1",
+  -- so they ignore these, and we ignore theirs: see G)
+  return table.concat({ "2", Enc.ToB36(p.ts or 0), Safe(p.by), tostring(p.ranks or 0), tostring(p.tabs or 0),
                         table.concat(parts, ";") }, "^")
 end
 
 local function DecodePerm(text)
   local f = Enc.Split(text, "^")
-  if f[1] ~= "1" then return nil end
-  local p = { ts = Enc.FromB36(f[2]), by = f[3], ranks = tonumber(f[4]) or 0, tabs = tonumber(f[5]) or 0, view = {} }
+  if f[1] ~= "2" then return nil end
+  -- (whole numbers only: ranks 0-9, tabs 1-MAX_TABS; anything else is left out)
+  local ranks, tabs = Num(f[4], 0, 99, nil), Num(f[5], 0, 99, nil)
+  if not ranks or not tabs or ranks > 10 or tabs > B.MAX_TABS then return nil end
+  local p = { fmt = 2, ts = Enc.FromB36(f[2]), by = f[3], ranks = ranks, tabs = tabs, view = {} }
   for _, part in ipairs(Enc.Split(f[6] or "", ";")) do
-    local tab, rs = part:match("^(%d+):(.*)$")
-    tab = tonumber(tab)
-    if tab then
+    local tabText, rs = part:match("^(%d%d?):([%d%.]*)$")
+    local tab = Num(tabText, 1, B.MAX_TABS, nil)
+    if tab and tabText == tostring(tab) then
       p.view[tab] = {}
-      for _, r in ipairs(Enc.Split(rs, ".")) do if tonumber(r) then p.view[tab][tonumber(r)] = true end end
+      for _, r in ipairs(Enc.Split(rs, ".")) do
+        local rank = Num(r, 0, 9, nil)
+        if rank and r == tostring(rank) then p.view[tab][rank] = true end
+      end
     end
   end
   return p
 end
 
--- Guild Master only: read every rank's view permission for every tab
-function B.ReadPermissions()
-  if not P.IsGuildMaster() then return end
-  if not (GuildControlGetNumRanks and GuildControlSetRank and GetGuildBankTabPermissions and GetNumGuildBankTabs) then return end
+-- Guild Master only: save and share a new map (when it's different)
+local function SaveMap(view, ranks, tabs)
   local b = G()
   if not b then return end
-  if GuildControlUI and GuildControlUI.IsShown and GuildControlUI:IsShown() then return end -- don't disturb it
-  local ranks, tabs = GuildControlGetNumRanks() or 0, math.min(GetNumGuildBankTabs() or 0, B.MAX_TABS)
-  if ranks == 0 or tabs == 0 then return end
-  local view = {}
-  for tab = 1, tabs do view[tab] = { [0] = true } end
-  for rank = 2, ranks do -- rank 1 here is the Guild Master (rank index 0), who sees everything
-    pcall(GuildControlSetRank, rank)
-    for tab = 1, tabs do
-      local ok, canView = pcall(GetGuildBankTabPermissions, tab)
-      if ok and canView then view[tab][rank - 1] = true end
-    end
-  end
-  pcall(GuildControlSetRank, 1)
-  local p = { ts = ns.Now(), by = ns.MyKey(), ranks = ranks, tabs = tabs, view = view, src = "own" }
+  local p = { ts = ns.Now(), by = ns.MyKey(), ranks = ranks, tabs = tabs, view = view, src = "own", fmt = 2 }
   if MapLooksBroken(p) then return end -- looks like a failed read (see MapLooksBroken)
-  if b.perm and EncodePerm({ view = b.perm.view, ranks = b.perm.ranks, tabs = b.perm.tabs })
+  -- (the same map, already ours: nothing to do. One saved from an earlier
+  -- Guild Master is replaced, so this Guild Master answers catch-up for it)
+  if b.perm and b.perm.src == "own" and b.perm.by == ns.MyKey()
+    and EncodePerm({ view = b.perm.view, ranks = b.perm.ranks, tabs = b.perm.tabs })
     == EncodePerm({ view = view, ranks = ranks, tabs = tabs }) then return end
   p.ts = math.max(p.ts, (b.perm and b.perm.ts or 0) + 1)
   b.perm = p
@@ -280,6 +296,102 @@ function B.ReadPermissions()
   end)
   ns.Fire("BANK_CHANGED")
 end
+
+-- Guild Master only: once every rank below the Guild Master has been looked
+-- at (under the rank's current name, with the current number of tabs), build
+-- the map from those answers. True if it's complete.
+-- a rank's noted answers still count: same rank name, same number of tabs,
+-- and looked at within B.SEEN_MAX_AGE (the Guild Master may have changed
+-- permissions since with FableHub off)
+local function DraftFresh(d, r, tabs)
+  return type(d) == "table" and d.tabs == tabs and d.name == GuildControlGetRankName(r + 1)
+    and type(d.ts) == "number" and ns.Now() - d.ts <= B.SEEN_MAX_AGE
+end
+
+function B.BuildMapFromDraft()
+  local b = G()
+  if not b or not b.permDraft or not P.IsGuildMaster() then return false end
+  local ranks = (GuildControlGetNumRanks and GuildControlGetNumRanks()) or 0
+  local tabs = math.min((GetNumGuildBankTabs and GetNumGuildBankTabs()) or 0, B.MAX_TABS)
+  if ranks < 2 or tabs < 1 then return false end
+  local view = {}
+  for tab = 1, tabs do view[tab] = { [0] = true } end
+  for r = 1, ranks - 1 do
+    local d = b.permDraft[r]
+    if not DraftFresh(d, r, tabs) then return false end
+    for tab = 1, tabs do if d.view[tab] then view[tab][r] = true end end
+  end
+  SaveMap(view, ranks, tabs)
+  return true
+end
+
+-- Guild Master only: the game's Guild Control window has just shown one
+-- rank's Bank Tab Permissions (we run straight after Blizzard's own code,
+-- which picked that rank with GuildControlSetRank, so the game's answers
+-- are about that rank). Note them, then try to build the map a moment later.
+local buildToken = 0
+local function ReadShownRank(frame)
+  if not P.IsGuildMaster() then return end
+  local b = G()
+  if not b or not (GetGuildBankTabPermissions and GuildControlGetNumRanks and GuildControlGetRankName) then return end
+  local parent = frame and frame.GetParent and frame:GetParent()
+  -- (only Blizzard's own Guild Control window counts, and only a rank its
+  -- own code chose: if anything else set it, the game would have refused
+  -- the rank change and every rank would read the Guild Master's answers)
+  if not GuildControlUI or parent ~= GuildControlUI then return end
+  if issecurevariable and not issecurevariable(GuildControlUI, "currentRank") then return end
+  local order = parent and parent.currentRank -- 1 = Guild Master, 2 = the next rank down
+  local ranks = GuildControlGetNumRanks() or 0
+  if type(order) ~= "number" or order < 2 or order > ranks then return end
+  local tabs = math.min((GetNumGuildBankTabs and GetNumGuildBankTabs()) or 0, B.MAX_TABS)
+  if tabs < 1 then return end
+  local view = {}
+  for tab = 1, tabs do
+    local canView = GetGuildBankTabPermissions(tab)
+    if canView then view[tab] = true end
+  end
+  b.permDraft = b.permDraft or {}
+  -- (ranks that no longer exist)
+  for r in pairs(b.permDraft) do if type(r) ~= "number" or r >= ranks then b.permDraft[r] = nil end end
+  b.permDraft[order - 1] = { name = GuildControlGetRankName(order), tabs = tabs, ts = ns.Now(), view = view }
+  -- build once the Guild Master has stopped clicking through ranks for a
+  -- moment, not after each one (a half-updated map would go out every click)
+  buildToken = buildToken + 1
+  local mine = buildToken
+  C_Timer.After(B.MAP_SETTLE, function()
+    if mine ~= buildToken then return end
+    local ok, err = pcall(B.BuildMapFromDraft)
+    if not ok then ns.ReportError(err) end
+  end)
+end
+B.ReadShownRank = ReadShownRank
+
+-- how many ranks below the Guild Master have been looked at (for /fhub bug)
+function B.DraftStatus()
+  local b = G()
+  local ranks = (GuildControlGetNumRanks and GuildControlGetNumRanks()) or 0
+  local tabs = math.min((GetNumGuildBankTabs and GetNumGuildBankTabs()) or 0, B.MAX_TABS)
+  local done = 0
+  if not GuildControlGetRankName then return 0, math.max(ranks - 1, 0) end
+  for r = 1, ranks - 1 do
+    if DraftFresh(b and b.permDraft and b.permDraft[r], r, tabs) then done = done + 1 end
+  end
+  return done, math.max(ranks - 1, 0)
+end
+
+-- hook Blizzard's Bank Tab Permissions page (a load-on-demand addon). A
+-- secure hook only runs after Blizzard's code and changes nothing it does.
+local hooked = false
+local function HookGuildControl()
+  if hooked or not GuildControlUI or type(GuildControlUI_BankTabPermissions_Update) ~= "function" or not hooksecurefunc then return end
+  hooked = true
+  hooksecurefunc("GuildControlUI_BankTabPermissions_Update", function(frame)
+    local ok, err = pcall(ReadShownRank, frame)
+    if not ok then ns.ReportError(err) end
+  end)
+end
+ns.On("LOGIN", HookGuildControl)
+ns.RegisterEvent("ADDON_LOADED", function() HookGuildControl() end)
 
 ns.CommHandlers.p = function(sender, payload)
   local p = DecodePerm(payload)
@@ -333,7 +445,22 @@ local function ClaimOwnReads()
 end
 
 -- once our rank is known (and whenever ranks change): drop what we may not hold
+-- a copy's reader rank only ever moves towards the higher rank: if the
+-- roster now says its reader is a higher rank than we noted (we heard the
+-- copy before our roster caught up with a promotion), it's what they saw
+local function RaiseReaderRanks()
+  local b = G()
+  if not b then return end
+  local function Raise(rec)
+    local now = rec.by and P.RankIndex(rec.by)
+    if rec.rank ~= nil and now ~= nil and now < rec.rank then rec.rank = now end
+  end
+  for _, t in pairs(b.tabs) do Raise(t) end
+  for tab, l in pairs(b.logs) do if tab ~= 0 then Raise(l) end end
+end
+
 ns.On("ROSTER_CHANGED", function()
+  RaiseReaderRanks()
   ClaimOwnReads()
   if B.DropUnviewable() then ns.Fire("BANK_CHANGED") end
 end)
@@ -452,13 +579,22 @@ local function Store(kind, tab, data, sender)
   if not b or not ns.TimeOK(data.ts) then return false end
   local into = kind == "tab" and b.tabs or b.logs
   local cur = into[tab]
-  if cur and (cur.ts or 0) >= (data.ts or 0) then return false end
+  -- (a copy we hold that's dated in the future, up to the 5 minutes TimeOK
+  -- allows, counts as dated now: it can't hold off the next real read)
+  local curTs = math.min(cur and cur.ts or 0, ns.Now())
+  if cur and curTs >= (data.ts or 0) then return false end
   -- from the member who read it (or an officer); copies passed on by other
   -- members only fill a tab we have nothing for
   if cur and sender and not ns.FirstHand(sender, data.by) then return false end
-  -- a read by a lower rank doesn't replace one by a higher rank, unless that
-  -- lower rank is known to view the tab
-  if cur and cur.rank ~= nil and data.rank > cur.rank and RankMayView(tab, data.rank) ~= true then return false end
+  -- a read by a lower rank only replaces a higher rank's read once that's
+  -- older than B.LOWER_REPLACE_AGE, unless the lower rank is known to view
+  -- the tab (so made-up contents can't keep pushing out fresh real reads,
+  -- but with no map the tab still updates from any rank's visit)
+  if cur and cur.rank ~= nil and data.rank > cur.rank and RankMayView(tab, data.rank) ~= true
+    and ns.Now() - curTs < B.LOWER_REPLACE_AGE then return false end
+  -- (a copy dated in the future is kept as dated now, so any later real
+  -- read replaces it)
+  data.ts = math.min(data.ts, ns.Now())
   into[tab] = data
   ns.Fire("BANK_CHANGED")
   return true
@@ -651,7 +787,7 @@ local function Finish(job)
     end
     if not cur or EncodeTab(job.tab, { name = cur.name, icon = cur.icon, items = cur.items })
                 ~= EncodeTab(job.tab, { name = t.name, icon = t.icon, items = items }) then
-      t.ts = math.max(ns.Now(), (cur and cur.ts or 0) + 1)
+      t.ts = math.max(ns.Now(), math.min(cur and cur.ts or 0, ns.Now()) + 1)
       b.tabs[job.tab] = t
       if rank then Distribute(job.tab, "t", t) end
       ns.Fire("BANK_CHANGED")
@@ -664,7 +800,7 @@ local function Finish(job)
     local cur = b.logs[job.tab]
     local l = { entries = entries, by = me, rank = rank }
     if #entries > 0 and (not cur or EncodeLog(job.tab, { entries = cur.entries }) ~= EncodeLog(job.tab, { entries = entries })) then
-      l.ts = math.max(ns.Now(), (cur and cur.ts or 0) + 1)
+      l.ts = math.max(ns.Now(), math.min(cur and cur.ts or 0, ns.Now()) + 1)
       b.logs[job.tab] = l
       if rank then Distribute(job.tab, "l", l) end
       ns.Fire("BANK_CHANGED")
@@ -690,7 +826,6 @@ function B.OnOpen()
   -- fire for one visit: read once
   if not IsInGuild() or reader.open then return end
   reader.open = true
-  if P.IsGuildMaster() then pcall(B.ReadPermissions) end
   reader.queue, reader.queued = {}, {}
   reader.busy = true
   QueueViewable()
@@ -740,7 +875,6 @@ ns.RegisterEvent("GUILDBANKLOG_UPDATE", function() Got("log") end)
 ns.RegisterEvent("GUILDBANK_UPDATE_MONEY", function() B.ReadMoney() end)
 ns.RegisterEvent("GUILDBANK_UPDATE_TABS", function()
   if not reader.open then return end
-  if P.IsGuildMaster() then pcall(B.ReadPermissions) end
   QueueViewable()
 end)
 
