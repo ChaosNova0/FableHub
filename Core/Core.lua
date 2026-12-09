@@ -2,7 +2,7 @@
 -- Core: namespace, saved data, events, shared helpers.
 
 local ADDON, ns = ...
-ns.VERSION = "0.35.0"
+ns.VERSION = "0.36.0"
 -- The sync format. Clients only take records, hashes and deltas from members
 -- on the same protocol; any future change to the wire format bumps it.
 ns.PROTOCOL = 2
@@ -393,6 +393,9 @@ end
 --   FableHubDB.lastVersion = the FableHub version that last logged in here
 --     (the one before this session's is kept in ns.previousVersion)
 --   FableHubDB.settings.colWidths / listCols: at most MAX_LIST_IDS list ids
+--   FableHubDB.mySheets[charKey] = our own characters' character sheets
+--     (gear and talents; see Sheet.lua), kept apart from chars
+--   FableHubDB.guilds[guildKey].sheets[charKey] = guildmates' sheets (Sheet.lua)
 ------------------------------------------------------------------------
 local DB_VERSION = 2
 
@@ -419,8 +422,8 @@ local TableField = ns.TableField
 -- entries must be tables: anything else there (a damaged or hand-edited
 -- file) is dropped at load, and each feature fills its table in again.
 local GUILD_TABLES = { "members", "partials", "owner", "addonUsers", "loot", "requests", "announcements",
-  "alts", "bank", "perms", "missing", "events", "signups", "attendance", "tmb" }
-local ENTRY_TABLES = { "members", "partials", "addonUsers", "loot", "requests", "announcements" }
+  "alts", "bank", "perms", "missing", "events", "signups", "attendance", "tmb", "sheets" }
+local ENTRY_TABLES = { "members", "partials", "addonUsers", "loot", "requests", "announcements", "sheets" }
 local function Sanitize(g)
   for _, name in ipairs(GUILD_TABLES) do
     if g[name] ~= nil and type(g[name]) ~= "table" then g[name] = nil end
@@ -431,6 +434,8 @@ local function Sanitize(g)
   end
   -- (loot entries are compared by date everywhere)
   if g.loot then for k, e in pairs(g.loot) do if type(e.at) ~= "number" then g.loot[k] = nil end end end
+  -- (and sheets by their version)
+  if g.sheets then for k, e in pairs(g.sheets) do if type(e.ts) ~= "number" then g.sheets[k] = nil end end end
   if g.owner then for k, v in pairs(g.owner) do if type(v) ~= "string" then g.owner[k] = nil end end end
   if g.lastSeen ~= nil and type(g.lastSeen) ~= "number" then g.lastSeen = nil end
 end
@@ -444,14 +449,20 @@ local function InitDB()
   TableField(db, "guilds")
   TableField(db, "settings")
   TableField(db, "chars") -- your own characters' records, kept even if you change guild
+  TableField(db, "mySheets") -- your own characters' gear and talents (Sheet.lua)
   for gk, g in pairs(db.guilds) do
     if type(g) ~= "table" then db.guilds[gk] = nil else Sanitize(g) end
   end
   for k, c in pairs(db.chars) do if type(c) ~= "table" then db.chars[k] = nil end end
+  for k, c in pairs(db.mySheets) do
+    if type(c) ~= "table" or type(c.text) ~= "string" then db.mySheets[k] = nil end
+  end
   -- fresh start for a new data era (see ns.DATA_EPOCH): settings stay
   if (tonumber(db.epoch) or 1) < ns.DATA_EPOCH then
     ns.freshStart = next(db.guilds) ~= nil or next(db.chars) ~= nil
     db.guilds, db.chars, db.errors = {}, {}, nil
+    -- (our own sheets stay, but go out again: the new channel hasn't heard them)
+    for _, c in pairs(db.mySheets) do c.sentTs = nil end
   end
   db.epoch = ns.DATA_EPOCH
   -- keys without a realm: our own characters' records, once (Migrate.lua).
@@ -797,6 +808,7 @@ ns.OPTION_DEFAULTS = {
   alertBankRequest = true,   -- officers: chat message when someone requests a guild bank item
   homeTips = true,           -- "Getting started" card on Home while there's setup left to do
   sharePlayed = false,       -- share your /played time with the guild (Settings > Privacy)
+  shareSheet = true,         -- share your gear, enchants and talents with the guild (Settings > Privacy)
 }
 function ns.Option(key)
   local s = FableHubDB and FableHubDB.settings

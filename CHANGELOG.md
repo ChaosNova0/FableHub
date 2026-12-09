@@ -1,21 +1,14 @@
-# FableHub 0.35.0
+# FableHub 0.36.0
 
 ### Install
 1. Close the game, then delete your old `Interface\AddOns\FableHub` folder.
 2. Unzip so that `Interface\AddOns\FableHub\FableHub.toc` exists.
 3. Your settings and guild data are kept.
 
-It syncs with 0.26.x and newer as normal.
+It syncs with 0.26.x and newer as normal. Older versions just don't see the new gear sharing.
 
-This is a behind-the-scenes release getting FableHub ready for 1.0. Nothing looks different.
-
-### Fixed
-- Coming back after three months or more away no longer wipes your own guild's saved data. Only guilds you haven't opened for 90 days are tidied away.
-- When your old realm-named data is moved over, its backup is now really kept for 90 days.
-- A damaged saved data file no longer causes errors at login. The broken parts are dropped and refill from guildmates.
-- A guildmate's FableHub version shown on the roster can only be changed by that guildmate.
-- Fake version numbers can no longer hide the "a newer FableHub is out" notice.
-- A guildmate with a modified game can no longer stall sharing for everyone by flooding half-finished messages.
-
-### New
-- `/fhub bug` shows which FableHub version last ran on your account.
+### New: gear and talent sharing
+- FableHub now shares your equipped gear, enchants, talents and average item level with the guild, so guildmates can look you up even when you're offline. It's getting ready for the character panel coming in a later update.
+- For now you'll see it as an **Item level** line when you hover a member on the roster.
+- It's sent only when something changes (a short while after you finish swapping gear), never in combat.
+- Don't want to share it? Turn off **Share my gear and talents with the guild** in Settings > Privacy. Guildmates then forget your gear.

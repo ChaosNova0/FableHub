@@ -4,6 +4,8 @@
 --   guild roster. A character still absent after FORGET_AFTER is removed from
 --   every per-member table. Each client times this from its own first sighting,
 --   so nothing about it is synced. Someone who rejoins just has the mark cleared.
+-- Character sheets (g.sheets) not changed or heard from their owner for
+--   SHEET_KEEP_DAYS are dropped too, once a session after login.
 -- Records for characters outside the roster are refused by the sync code
 -- (ns.StoreSummaries / the record handlers), so forgotten data doesn't come back.
 --
@@ -31,9 +33,10 @@ C.LOOT_KEEP_DAYS = 365         -- loot history older than this is dropped
 C.ITEM_INDEX_MAX = 20000       -- item names cache (account-wide): trim above this...
 C.ITEM_INDEX_TRIM = 15000      -- ...down to this, keeping items still in use
 C.GUILD_KEEP_DAYS = 90         -- another guild's saved data unused this long is dropped
+C.SHEET_KEEP_DAYS = 120        -- character sheets not heard of this long are dropped
 
 -- per-member tables keyed by character key
-local MEMBER_TABLES = { "members", "partials", "addonUsers", "alts", "whisperNames", "owner" }
+local MEMBER_TABLES = { "members", "partials", "addonUsers", "alts", "whisperNames", "owner", "sheets" }
 
 local function Count(t)
   local n = 0
@@ -128,6 +131,23 @@ function C.AgeLoot(g)
   return n
 end
 
+-- Drops character sheets (Sheet.lua g.sheets) neither changed nor heard from
+-- their owner for SHEET_KEEP_DAYS (by the later of their version and when we
+-- stored or last heard it). Returns the number dropped.
+function C.AgeSheets(g)
+  if not g or type(g.sheets) ~= "table" then return 0 end
+  local from = ns.Now() - C.SHEET_KEEP_DAYS * 86400
+  local n = 0
+  for key, e in pairs(g.sheets) do
+    local t = type(e) == "table" and math.max(tonumber(e.ts) or 0, tonumber(e.at) or 0) or 0
+    if t < from then
+      g.sheets[key] = nil
+      n = n + 1
+    end
+  end
+  return n
+end
+
 -- Item IDs any saved guild still refers to (priorities, seen drops, loot history).
 local function ItemsInUse()
   local used = {}
@@ -201,7 +221,7 @@ ns.On("LOGIN", function()
   -- once a session, after login traffic has settled
   C_Timer.After(60, function()
     local g = ns.GuildDB()
-    if g then C.AgeLoot(g) end
+    if g then C.AgeLoot(g); C.AgeSheets(g) end
     C.PruneGuilds()
     C.TrimItemIndex()
   end)

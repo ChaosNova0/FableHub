@@ -102,6 +102,9 @@ ns.RegisterPanel("roster", "Members", nil, function(panel)
       tt:AddDoubleLine(r.rank or "", r.online and ("|cff40d66eOnline|r  " .. (r.zone or "")) or "|cff999999Offline|r")
       if r.note and r.note ~= "" then tt:AddLine(r.note, 0.8, 0.8, 0.8, true) end
     end
+    -- average item level, from the gear their FableHub shares (Sheet.lua)
+    local ilvl = ns.Sheet and ns.Sheet.ItemLevel(m.key)
+    if ilvl and ilvl > 0 then tt:AddLine(("Item level: %.1f"):format(ilvl), 0.8, 0.8, 0.8) end
     if item.attTotal and item.attTotal > 0 then
       tt:AddLine(("Attended %d of the last %d raid nights (30 days)"):format(item.attended, item.attTotal), 0.8, 0.8, 0.8)
     end

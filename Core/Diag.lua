@@ -283,6 +283,13 @@ function D.Report()
       mapText = mapText .. string.format("  (Guild Control > Bank Tab Permissions: %d of %d ranks looked at)", done, total)
     end
     add("Bank tab permissions: %s", mapText)
+    -- character sheets (Sheet.lua)
+    local st = ns.Sheet and ns.Sheet.Status()
+    if st then
+      add("Character sheets %d (%d full, %d summaries, %d passed on, %d not shared); yours: sharing %s, %s",
+        st.held, st.full, st.summary, st.relayed, st.off, st.sharing and "on" or "off",
+        st.sentAt and ("last sent " .. date("%Y-%m-%d %H:%M", st.sentAt)) or "never sent")
+    end
   else
     add("No guild data (not in a guild?)")
   end

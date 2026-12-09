@@ -280,6 +280,7 @@ local function TreePoints()
   end
   return trees
 end
+ns.TreePoints = TreePoints -- (Sheet.lua: points per tree in the character sheet)
 
 local function ScanTalents(rec)
   local classFile = rec.class

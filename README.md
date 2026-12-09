@@ -2,7 +2,7 @@
 
 **Guild management for WoW: Forever, built for the guild *Fable OCE*.**
 
-![Version](https://img.shields.io/badge/version-0.35.0-c9a26b) ![Client](https://img.shields.io/badge/client-WoW%3A%20Forever-555) ![Status](https://img.shields.io/badge/status-launch%20build-green) ![License](https://img.shields.io/badge/license-MIT-blue)
+![Version](https://img.shields.io/badge/version-0.36.0-c9a26b) ![Client](https://img.shields.io/badge/client-WoW%3A%20Forever-555) ![Status](https://img.shields.io/badge/status-launch%20build-green) ![License](https://img.shields.io/badge/license-MIT-blue)
 
 FableHub puts the guild's organisation in one in-game window: who's who, who can craft what, raid nights and sign-ups, ready checks, loot priorities and the guild bank. Everything travels between guildmates over the game's hidden addon channel. There's no website, bot or account, and nothing leaves the game.
 
@@ -20,7 +20,7 @@ The page FableHub opens on.
 - A **Getting started** card lists any setup left for you, and disappears when it's done.
 
 ### Roster
-- **Members**: level, rank, zone, notes, last seen, 30-day raid attendance and FableHub version. Members who choose to share it also show their **time played** (sortable), and the tooltip adds their total with alts and, under 60, level progress with an XP bar, XP per hour and time to the next level.
+- **Members**: level, rank, zone, notes, last seen, 30-day raid attendance and FableHub version. The tooltip shows each member's **average item level**, from the gear their own FableHub shares (Settings > Privacy turns it off). Members who choose to share it also show their **time played** (sortable), and the tooltip adds their total with alts and, under 60, level progress with an XP bar, XP per hour and time to the next level.
 - **Alts**: linked automatically from each player's own account and grouped under their main. Players pick their main; officers can fix links.
 
 ### Professions
@@ -47,7 +47,7 @@ The page FableHub opens on.
 - Members can **request items**; officers hand them over or decline.
 
 ### Settings
-Everything in one place (the cog in the title bar), grouped into Window, Chat alerts, Raids & loot, Privacy (sharing your time played, off by default), Officer tools and Data & troubleshooting (including **Report a problem**). You only see the options your rank can use, and every option explains itself on hover. Officer ranks and **feature permissions** share one **Officer settings** page (below).
+Everything in one place (the cog in the title bar), grouped into Window, Chat alerts, Raids & loot, Privacy (sharing your gear and talents, on by default; sharing your time played, off by default), Officer tools and Data & troubleshooting (including **Report a problem**). You only see the options your rank can use, and every option explains itself on hover. Officer ranks and **feature permissions** share one **Officer settings** page (below).
 
 Officers also get a **Change log**: the last 20 officer actions their FableHub has seen (permission and officer rank changes, raid nights, attendance fixes, That's My BIS imports, loot priority edits, removed loot, announcements, alt links set by hand, and bank requests handed over or declined), with who did it and when. It needs no extra addon messages, and changes made while you were offline show up once catch-up brings them in.
 

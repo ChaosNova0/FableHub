@@ -57,7 +57,8 @@
 -- Diagnostics hook: ns._sizes() returns a table of plain counts of this
 -- file's in-memory tables (buffers, bufferBytes, present, resolved,
 -- relayUntil, pendingReplays, newerSeen, badForm, wantedRecently, ...) and
--- Catchup.lua's (C.Sizes: relaySess, lastD, bucketOf, heardSums, ...). Only
+-- Catchup.lua's (C.Sizes: relaySess, lastD, bucketOf, heardSums, ...) and
+-- Sheet.lua's (S.Sizes: sheetAsks, sheetAnswers, ...). Only
 -- the test suite calls it, to check nothing grows without limit.
 
 local _, ns = ...
@@ -94,8 +95,9 @@ local nextId = math.random(0, 1295)
 local queuedCount = 0    -- messages queued so far (tells whether a catch-up request got an answer)
 -- Catch-up requests ("what I already have" digests), by message type:
 --   D records, Y raid sign-ups, K loot, G alts, J announcements, U craft
---   requests, Q officer settings (Permissions.lua), d guild bank requests
-local DIGESTS = { D = true, Y = true, K = true, G = true, J = true, U = true, Q = true, d = true }
+--   requests, Q officer settings (Permissions.lua), d guild bank requests,
+--   n character sheets (Sheet.lua)
+local DIGESTS = { D = true, Y = true, K = true, G = true, J = true, U = true, Q = true, d = true, n = true }
 local digestSentAt = {}  -- [digest type] = GetTime() our own digest of that type was last queued / went out
 local lastDigestAt = -1e9 -- the latest of those (any type)
 local lastGuildSendAt = -1e9 -- GetTime() something of ours last went out on the guild channel
@@ -960,7 +962,9 @@ end
 -- after CATCHUP_WINDOW seconds of silence from them, and CATCHUP_MAX seconds
 -- after our digest at the latest. (A window that closed doesn't reopen.)
 --
--- ns.RelayGate(sender, digestType, replay)
+-- ns.RelayGate(sender, digestType, replay, relayOnly)
+--   relayOnly  true: an officer gets no shortcut either (only the member
+--              answering our catch-up, while it's due; Sheet.lua's summaries)
 --   true  accept now
 --   false reject
 --   nil   deferred: the sender may be our relay but their hello hasn't reached
@@ -1025,9 +1029,9 @@ local function RelayActive(sender)
   end
 end
 
-function ns.RelayGate(sender, digestType, replay)
+function ns.RelayGate(sender, digestType, replay, relayOnly)
   if type(sender) ~= "string" or IsLoose(sender) then return false end
-  if ns.Perms and ns.Perms.IsOfficer(sender) then
+  if not relayOnly and ns.Perms and ns.Perms.IsOfficer(sender) then
     -- (an officer who is also our relay: still answering our catch-up)
     if CatchUpOpen(digestType, sender) and ns.IsMyRelay(sender, digestType) then relayAnsweredAt[digestType] = GetTime() end
     return true
@@ -1806,7 +1810,10 @@ function ns.SummariesHeard() return summariesHeard end
 -- Size limits: most messages fit in a few parts; only these can be big.
 -- Anything longer is dropped, so nobody can make everyone buffer ~100 KB.
 local MAX_PARTS = { F = MAX_RECORD_PARTS, E = 16, T = 8, D = 2, s = 80, x = 40, y = 1,
-                    B = 400, Y = 120, A = 30, Q = 40, d = 40, t = 30, l = 30, I = 12, G = 12, K = 12 }
+                    B = 400, Y = 120, A = 30, Q = 40, d = 40, t = 30, l = 30, I = 12, G = 12, K = 12,
+                    k = 40, a = 1, n = 1 }
+-- (k is sized for a catch-up batch of sheet summaries; a full sheet over 900
+-- bytes, S.MAX_FULL, is refused by Sheet.lua's handler)
 local DEFAULT_PARTS = 8
 local MAX_BUFFERS = 16 -- half-received messages per sender
 local BUFFER_MAX = 900 -- a half-received message is dropped this long after its first part (or its restart)
@@ -2319,6 +2326,7 @@ function ns._sizes()
   }
   local C = ns.Catchup
   if C and C.Sizes then C.Sizes(out, Count) end
+  if ns.Sheet and ns.Sheet.Sizes then ns.Sheet.Sizes(out, Count) end
   return out
 end
 
