@@ -91,7 +91,9 @@
 --   e f      pings (Diag.lua): no version, and the whole text must be one id,
 --            so an extra field makes the message ignored.
 --   o        roll popups (Rolls.lua, raid/party): starts with "1", but each
---            kind is matched whole, so an extra field makes it ignored.
+--            kind is matched whole, so an extra field makes it ignored. A new
+--            kind is fine (older clients ignore a kind they don't know): C,
+--            closing early, from 1.0.2.
 --   G J U d  catch-up requests (Alts, Announce, Requests, GuildBank): start
 --            with "1", but the receiver doesn't check it, so any other
 --            version would be read as 1. Extra fields at the end are ignored.

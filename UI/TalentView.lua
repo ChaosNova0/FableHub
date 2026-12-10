@@ -19,16 +19,28 @@
 --                                MAX_TREES trees or MAX_CELLS digits, anything
 --                                but 0-5, a rank on a spot with no talent, a
 --                                rank above the talent's most.
---   TV.Live()                    our own, straight from the game (GetTalentInfo):
---                                exact even when the data is out of date. Each
---                                talent keeps its tab and index there (for
---                                GameTooltip:SetTalent).
+--   TV.Live()                    our own, straight from the game (read by
+--                                Features/Talents.lua): exact even when the data
+--                                is out of date. On older clients each talent
+--                                keeps its tab and index (for
+--                                GameTooltip:SetTalent); on Forever it has its
+--                                spell instead, and the tree's points are the
+--                                game's (talents Talents.lua couldn't place
+--                                aren't drawn, but count).
 --   TV.SelfCheck()               compares our own class's trees in the game with
 --                                Data/Talents.lua (once, 15 seconds after login,
 --                                or when first needed). A difference is told
 --                                once (ns.Debug) and shown in /fhub bug
 --                                (TV.CheckText); other characters of our class
---                                then show points per tree.
+--                                then show points per tree. On Forever only
+--                                the talents Talents.lua found by spell are
+--                                compared spot by spot (their max ranks);
+--                                talents it placed by position, or couldn't
+--                                place, only count: a tree with more or fewer
+--                                talents than the data is a difference. (A
+--                                talent placed by position on a wrong spot is
+--                                a reading problem, not the data's, and
+--                                shows in /fhub bug's talents line.)
 --
 -- Layout: talents sit on a 4 x 7 grid (52 apart across, 46 down, 32 icons).
 -- Borders: grey no points, green some, gold all; an n/m badge on each.
@@ -146,33 +158,50 @@ function TV.ParseRanks(list)
 end
 
 -- our own class's trees as the game has them: { [tab] = { [cell] = max } },
--- nil when the game doesn't say (yet)
+-- nil when the game doesn't say (yet); and per tree, how many talents the
+-- game has in it (placed or not) and which cells Talents.lua found by spell
+-- ({ [tab] = { [cell] = true } }, Forever only: nil on older clients)
 local function LiveLayout()
-  if not (GetNumTalentTabs and GetNumTalents and GetTalentInfo) then return nil end
-  local n = min(SafeCall(GetNumTalentTabs) or 0, TV.MAX_TREES)
-  local out, any = {}, false
+  local all = ns.Talents and ns.Talents.Read()
+  if not all then return nil end
+  local n = min(#all, TV.MAX_TREES)
+  local out, total, bySpell, any = {}, {}, nil, false
   for tab = 1, n do
-    local cells = {}
-    for i = 1, min(SafeCall(GetNumTalents, tab) or 0, 60) do
-      local _, _, tier, col, _, most = SafeCall(GetTalentInfo, tab, i)
-      local cell = Cell(tier, col)
-      most = tonumber(most)
-      if cell and most then cells[cell] = most; any = true end
+    local cells, spelled = {}, {}
+    local list = all[tab].talents
+    local count = 0
+    for i = 1, min(#list, 60) do
+      local t = list[i]
+      local cell = Cell(t.tier, t.col)
+      local most = tonumber(t.max)
+      if cell and most then cells[cell] = most; any = true; count = count + 1 end
+      if t.how then
+        bySpell = bySpell or {}
+        if t.how == "spell" and cell then spelled[cell] = true end
+      end
     end
     out[tab] = cells
+    total[tab] = count + (tonumber(all[tab].unplaced) or 0)
+    if bySpell then bySpell[tab] = spelled end
   end
-  return any and out or nil
+  if not any then return nil end
+  if bySpell then for tab = 1, n do bySpell[tab] = bySpell[tab] or {} end end
+  return out, total, bySpell
 end
 
 local checked, checkText -- nil = not checked yet; true = the data matches; false = it doesn't
-TV._ResetCheck = function() checked, checkText = nil, nil end -- (for the tests)
+TV._ResetCheck = function() -- (for the tests)
+  checked, checkText = nil, nil
+  if ns.Talents then ns.Talents.Invalidate() end
+end
 
 -- Does Data/Talents.lua match the game for our own class? true / false, or
 -- nil when the game can't say yet. Worked out once; a difference is told once.
 function TV.SelfCheck()
   if checked ~= nil then return checked end
   local cls = MyClass()
-  local live = cls and LiveLayout()
+  local live, total, bySpell
+  if cls then live, total, bySpell = LiveLayout() end
   if not live then return nil end
   local data = ns.TalentData and ns.TalentData[cls]
   local diff
@@ -182,14 +211,15 @@ function TV.SelfCheck()
     diff = ("%d trees in the data, %d in the game"):format(#data, #live)
   else
     for tab = 1, #live do
-      local want = {}
+      local want, wanted = {}, 0
       for _, d in ipairs(data[tab].talents or {}) do
         local cell = Cell(d.tier, d.col)
-        if cell then want[cell] = d.max end
+        if cell then want[cell] = d.max; wanted = wanted + 1 end
       end
       for cell = 1, TV.MAX_CELLS do
         local a, b = want[cell], live[tab][cell]
-        if a ~= b then
+        -- (Forever: only talents found by spell say anything about a spot)
+        if a ~= b and (not bySpell or bySpell[tab][cell]) then
           local tier, col = floor((cell - 1) / TV.COLUMNS) + 1, (cell - 1) % TV.COLUMNS + 1
           diff = ("tree %d, tier %d column %d: %s in the data, %s in the game"):format(tab, tier, col,
             a and (a .. " ranks") or "nothing", b and (b .. " ranks") or "nothing")
@@ -197,6 +227,10 @@ function TV.SelfCheck()
         end
       end
       if diff then break end
+      if bySpell and total[tab] ~= wanted then
+        diff = ("tree %d: %d talents in the data, %d in the game"):format(tab, wanted, total[tab])
+        break
+      end
     end
   end
   checked = diff == nil
@@ -263,19 +297,21 @@ function TV.FromData(classFile, talents)
   return trees
 end
 
--- Our own trees, exact, from the game; nil when it can't say. The spell (for
--- the tooltip) and the line to the talent it needs come from the data, where
--- the data has the same talent in that spot.
+-- Our own trees, exact, from the game (Features/Talents.lua); nil when it
+-- can't say. The line to the talent it needs comes from the data, where the
+-- data has the same talent in that spot; so does the spell, when the game
+-- didn't give one.
 function TV.Live()
-  if not (GetNumTalentTabs and GetNumTalents and GetTalentInfo) then return nil end
-  local n = min(SafeCall(GetNumTalentTabs) or 0, TV.MAX_TREES)
+  local all = ns.Talents and ns.Talents.Read()
+  if not all then return nil end
+  local n = min(#all, TV.MAX_TREES)
   if n == 0 then return nil end
-  local names = ns.TreePoints and ns.TreePoints() or {}
+  local forever = ns.Talents.Source() == "forever"
   local data = ns.TalentData and ns.TalentData[MyClass() or ""]
   local trees, any = {}, false
   for tab = 1, n do
     local dtree = data and data[tab]
-    local out = { name = (names[tab] and names[tab].name) or (dtree and dtree.name) or ("Tree " .. tab),
+    local out = { name = all[tab].name or (dtree and dtree.name) or ("Tree " .. tab),
                   points = 0, talents = {} }
     local byCell = {}
     for _, d in ipairs(dtree and dtree.talents or {}) do
@@ -283,27 +319,31 @@ function TV.Live()
       if cell then byCell[cell] = d end
     end
     local used = {}
-    for i = 1, min(SafeCall(GetNumTalents, tab) or 0, 60) do
-      local name, icon, tier, col, rank, most = SafeCall(GetTalentInfo, tab, i)
+    local list = all[tab].talents
+    for i = 1, min(#list, 60) do
+      local t = list[i]
+      local tier, col = t.tier, t.col
       local cell = Cell(tier, col)
-      most = tonumber(most)
+      local most = tonumber(t.max)
       if cell and not used[cell] and most and most >= 1 then
         used[cell] = true
         any = true
-        rank = Clamp(floor(tonumber(rank) or 0), 0, most)
+        local rank = Clamp(floor(tonumber(t.rank) or 0), 0, most)
         local d = byCell[cell]
         local same = d and d.max == most
         local spells = same and type(d.spells) == "table" and d.spells or nil
         out.points = out.points + rank
         out.talents[#out.talents + 1] = {
-          tier = tonumber(tier), col = tonumber(col), max = most, rank = rank, tab = tab, index = i,
-          name = type(name) == "string" and name or nil,
-          icon = (type(icon) == "string" or type(icon) == "number") and icon or nil,
-          spell = spells and (spells[max(1, rank)] or spells[1]) or nil,
+          tier = tonumber(tier), col = tonumber(col), max = most, rank = rank, tab = t.tab, index = t.index,
+          name = type(t.name) == "string" and t.name or nil,
+          icon = t.icon,
+          spell = t.spell or (spells and (spells[max(1, rank)] or spells[1])) or nil,
           req = same and type(d.req) == "table" and Cell(d.req[1], d.req[2]) and { d.req[1], d.req[2] } or nil,
         }
       end
     end
+    -- (Forever: the game's own count, which includes talents we couldn't place)
+    if forever then out.points = max(out.points, tonumber(all[tab].points) or 0) end
     trees[tab] = out
   end
   return any and trees or nil

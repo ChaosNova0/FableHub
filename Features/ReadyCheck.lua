@@ -1,7 +1,8 @@
 -- Ready check: when a ready check starts (or you click "Check now"), look at
 -- everyone in the group for a flask or elixirs, food, other consumables, class
 -- buffs, and missing enchants. Runs on each player's own FableHub, nothing is
--- sent to the guild. Only the latest check is kept.
+-- sent to the guild. Only the latest check is kept, until a new check
+-- replaces it or Clear (RC.Clear) empties the page.
 --
 -- Buffs are read for the whole group. Enchants need an inspect, which only
 -- works within about 28 yards, so far-away players show "?" until they come close.
@@ -147,6 +148,15 @@ function RC.RetryEnchants()
   for _, p in ipairs(RC.last.players) do
     if not p.enchants then queue[#queue + 1] = p end
   end
+end
+
+-- empty the page: forget the latest check and stop the gear inspections
+-- still waiting for it. Your own saved result (FableHubDB.lastCheck, for
+-- Home's raid banner) is kept.
+function RC.Clear()
+  RC.last = nil
+  queue, inspecting = {}, nil
+  ns.Fire("READYCHECK_CHANGED")
 end
 
 ------------------------------------------------------------------------

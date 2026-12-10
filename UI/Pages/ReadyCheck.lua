@@ -20,8 +20,12 @@ ns.RegisterPanel("readycheck", "Ready check", nil, function(panel)
   retryBtn:SetPoint("LEFT", checkBtn, "RIGHT", 8, 0)
   retryBtn:SetScript("OnClick", function() RC.RetryEnchants(); panel:Refresh() end)
 
+  local clearBtn = T.Button(panel, "Clear", 60)
+  clearBtn:SetPoint("LEFT", retryBtn, "RIGHT", 8, 0)
+  clearBtn:SetScript("OnClick", function() RC.Clear(); panel:Refresh() end)
+
   local problems = T.Toggle(panel, "Only show problems", function(v) problemsOnly = v; panel:Refresh() end)
-  problems:SetPoint("LEFT", retryBtn, "RIGHT", 16, 0)
+  problems:SetPoint("LEFT", clearBtn, "RIGHT", 16, 0)
 
   -- (the status sits in the page header in the new window, in the toolbar in the old one)
   local status = UI.NEW and hdr.count or T.Text(panel, 11, 0.45)
@@ -43,6 +47,7 @@ ns.RegisterPanel("readycheck", "Ready check", nil, function(panel)
   local bar = UI.Toolbar(panel)
   bar:Add(checkBtn)
   bar:Add(retryBtn)
+  bar:Add(clearBtn)
   bar:Add(problems, { gap = 16 })
   if not UI.NEW then bar:Status(status) end
   bar:Below(list)

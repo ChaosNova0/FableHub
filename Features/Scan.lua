@@ -1,6 +1,14 @@
 -- Scan: reads your own character (class, level, professions, known recipes).
 -- Skill levels are read any time; the recipe list can only be read while a
 -- profession window is open, so open each profession once to share recipes.
+-- Talents (the spec and points per tree in the record) come from
+-- Features/Talents.lua (ns.Talents), which loads after this file. While the
+-- game hasn't said our talents yet, the spec we had and the raid buffs we
+-- could bring are kept (buffs found now are added, none are dropped); a read
+-- with no points in any tree keeps the spec too (it's only replaced, never
+-- removed, by a read). We read again when Talents.lua fires TALENTS_CHANGED.
+-- Raid buffs from talents: every talent learnt, placed on the grid or not
+-- (on Forever by its spell, on older clients by the game's talent name).
 
 local _, ns = ...
 
@@ -224,6 +232,12 @@ end
 ------------------------------------------------------------------------
 -- Talents, spec and the raid buffs you can bring
 ------------------------------------------------------------------------
+local function SpellName(id)
+  if not id then return nil end
+  if C_Spell and C_Spell.GetSpellName then return SafeCall(C_Spell.GetSpellName, id) end
+  return (SafeCall(GetSpellInfo, id))
+end
+
 local function KnownNames()
   local out = {}
   local function Add(name) if type(name) == "string" and name ~= "" then out[name:lower()] = true end end
@@ -249,34 +263,27 @@ local function KnownNames()
     end
   end
 
-  -- talents with at least one point (classic-style talent API)
-  if GetNumTalentTabs and GetNumTalents and GetTalentInfo then
-    for tab = 1, SafeCall(GetNumTalentTabs) or 0 do
-      for i = 1, SafeCall(GetNumTalents, tab) or 0 do
-        local r = { SafeCall(GetTalentInfo, tab, i) }
-        local name, rank = r[1], r[5]
-        if type(name) == "string" and type(rank) == "number" and rank > 0 then Add(name) end
-      end
+  -- talents with at least one point (Talents.lua: the game's name on older
+  -- clients; on Forever the spell's name, also for talents it couldn't put
+  -- on the grid)
+  local all = ns.Talents and ns.Talents.Read()
+  for _, tree in ipairs(all or {}) do
+    for _, t in ipairs(tree.talents) do
+      if type(t.rank) == "number" and t.rank > 0 then Add(t.name or SpellName(t.spell)) end
     end
+    for _, spell in ipairs(type(tree.spells) == "table" and tree.spells or {}) do Add(SpellName(spell)) end
   end
-  return out
+  return out, all ~= nil
 end
 
--- Points spent in each tree. GetTalentTabInfo's return values differ between
--- client versions, so take the first plain string as the name and the first
--- small number as the points.
+-- Name and points spent in each tree, { { name, points }, ... } (Talents.lua);
+-- empty while the game can't say. Also ns.TreePoints, for the character sheet
+-- and the character panel.
 local function TreePoints()
   local trees = {}
-  if not GetNumTalentTabs or not GetTalentTabInfo then return trees end
-  for tab = 1, SafeCall(GetNumTalentTabs) or 0 do
-    local r = { SafeCall(GetTalentTabInfo, tab) }
-    local name, points
-    for i = 1, 10 do
-      local v = r[i]
-      if not name and type(v) == "string" and not v:find("\\", 1, true) and not v:find("/", 1, true) then name = v end
-      if points == nil and type(v) == "number" and v >= 0 and v <= 71 and i > 1 then points = v end
-    end
-    trees[tab] = { name = name or ("Tree " .. tab), points = points or 0 }
+  local all = ns.Talents and ns.Talents.Read()
+  for tab, t in ipairs(all or {}) do
+    trees[tab] = { name = t.name or ("Tree " .. tab), points = tonumber(t.points) or 0 }
   end
   return trees
 end
@@ -286,7 +293,8 @@ local function ScanTalents(rec)
   local classFile = rec.class
   if not classFile then return false end
 
-  -- spec
+  -- spec (nothing known yet: keep the one we had)
+  local ready = ns.Talents and ns.Talents.Read() ~= nil
   local trees = TreePoints()
   local best, bestPts, pts = nil, 0, {}
   for i, t in ipairs(trees) do
@@ -294,8 +302,13 @@ local function ScanTalents(rec)
     if t.points > bestPts then best, bestPts = i, t.points end
   end
   local spec
-  if best then
+  if not ready then
+    spec = rec.spec
+  elseif best then
     spec = { tree = best, name = trees[best].name, points = table.concat(pts, "/") }
+  elseif rec.spec then
+    -- (no points in any tree: keep the spec we had rather than drop it)
+    spec = rec.spec
   elseif GetSpecialization and GetSpecializationInfo then
     local idx = SafeCall(GetSpecialization)
     if idx and idx > 0 then
@@ -305,8 +318,12 @@ local function ScanTalents(rec)
   end
 
   -- buffs
-  local known = KnownNames()
+  local known, talentsKnown = KnownNames()
   local buffs = {}
+  -- (talents not known yet: keep the buffs we had, some may come from them)
+  if not talentsKnown then
+    for id, v in pairs(rec.buffs or {}) do buffs[id] = v end
+  end
   for _, b in ipairs(ns.BUFFS) do
     if b.classes[classFile] then
       local has = false
@@ -369,6 +386,8 @@ local function QueueSkillScan()
 end
 ns.RegisterEvent("SKILL_LINES_CHANGED", QueueSkillScan)
 ns.RegisterEvent("PLAYER_LEVEL_UP", QueueSkillScan)
+-- (Talents.lua: our talents changed, or the game has only now said them)
+ns.On("TALENTS_CHANGED", QueueSkillScan)
 for _, e in ipairs({ "SPELLS_CHANGED", "CHARACTER_POINTS_CHANGED", "PLAYER_TALENT_UPDATE",
                      "ACTIVE_TALENT_GROUP_CHANGED", "LEARNED_SPELL_IN_TAB",
                      "LEARNED_SPELL_IN_SKILL_LINE" }) do

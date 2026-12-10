@@ -40,7 +40,10 @@
 --              talents = one string of rank digits per talent tree, joined by
 --                        ".": tree cells in tier-then-column order (4 columns),
 --                        trailing zeros dropped. By position, so it doesn't
---                        depend on the order GetTalentInfo lists talents in.
+--                        depend on the order the game lists talents in (read
+--                        by Features/Talents.lua; on Forever a talent it
+--                        couldn't place on the grid is left out here, though
+--                        its ranks count in the points).
 --              flag    = "1" sharing; "0" withdrawn (item level, enchants,
 --                        points, gear and talents empty)
 --              The owner sends it to the guild; anyone answers an "a" with it by whisper.
@@ -116,7 +119,10 @@
 --
 -- Our own sheet: read at login (+10 s) and after gear, talent or level changes
 -- (SETTLE seconds after the latest change, at most SETTLE_MAX after the first,
--- so a swap made piece by piece goes out whole). Items the game is still
+-- so a swap made piece by piece goes out whole). Talent changes include the
+-- game only saying our talents a while after login (Talents.lua's
+-- TALENTS_CHANGED); until it does, the points and talents of the last sheet we
+-- made are kept (none when there's no earlier one), never blanked. Items the game is still
 -- loading are read again when they arrive (GET_ITEM_INFO_RECEIVED for those
 -- items only), up to 5 times; then the shared version we had (if any) is kept
 -- rather than one with a wrong item level. A new version only when the text differs; at most
@@ -394,15 +400,16 @@ local function Points()
   return table.concat(out, "/")
 end
 
--- rank digits per tree, by position (tier, column)
+-- rank digits per tree, by position (tier, column); nil while the game
+-- hasn't said our talents (Features/Talents.lua)
 local function TalentText()
-  if not (GetNumTalentTabs and GetNumTalents and GetTalentInfo) then return "" end
+  local all = ns.Talents and ns.Talents.Read()
+  if not all then return nil end
   local trees = {}
-  for tab = 1, min(SafeCall(GetNumTalentTabs) or 0, MAX_TREES) do
+  for tab = 1, min(#all, MAX_TREES) do
     local cells, last = {}, 0
-    for i = 1, SafeCall(GetNumTalents, tab) or 0 do
-      local _, _, tier, column, rank = SafeCall(GetTalentInfo, tab, i)
-      tier, column, rank = tonumber(tier), tonumber(column), tonumber(rank)
+    for _, t in ipairs(all[tab].talents) do
+      local tier, column, rank = tonumber(t.tier), tonumber(t.col), tonumber(t.rank)
       if tier and column and rank and column >= 1 and column <= TALENT_COLUMNS and tier >= 1 then
         local idx = (floor(tier) - 1) * TALENT_COLUMNS + floor(column)
         if idx <= MAX_CELLS and rank > 0 then
@@ -416,6 +423,20 @@ local function TalentText()
     trees[tab] = table.concat(digits)
   end
   return table.concat(trees, ".")
+end
+
+-- points and talent text: the game's, or while it can't say, those of the
+-- last sheet we made (so a late answer never blanks what we shared)
+local function TalentParts()
+  local text = TalentText()
+  if text then return Points(), text end
+  local me = ns.MyKey()
+  local e = me and MySheets()[me]
+  local had = type(e) == "table" and DecodeFull(e.text) or nil
+  if had and not had.off then
+    return had.pts or "", had.text:match("%^(.*)$") or ""
+  end
+  return "", ""
 end
 
 -- Our character now, as a sheet table; pending = { [itemId] = true } of the
@@ -454,8 +475,9 @@ local function Capture()
     local e = locs[slot]
     if e and e.ench == 0 and not (slot == 17 and Cons.NO_ENCHANT_EQUIP[e.loc or ""]) then miss = miss + 1 end
   end
-  local s = { class = class, race = race, lvl = lvl, ilvl = ilvl, miss = min(MAX_MISS, miss), pts = Points(),
-              text = table.concat(gear, ",") .. "^" .. TalentText() }
+  local pts, talents = TalentParts()
+  local s = { class = class, race = race, lvl = lvl, ilvl = ilvl, miss = min(MAX_MISS, miss), pts = pts,
+              text = table.concat(gear, ",") .. "^" .. talents }
   return s, pending
 end
 S.Capture = Capture
@@ -1041,6 +1063,8 @@ ns.RegisterEvent("UNIT_INVENTORY_CHANGED", function(unit) if unit == "player" th
 ns.RegisterEvent("CHARACTER_POINTS_CHANGED", Changed)
 ns.RegisterEvent("PLAYER_TALENT_UPDATE", Changed)
 ns.RegisterEvent("PLAYER_LEVEL_UP", Changed)
+-- (Talents.lua: our talents changed, or the game has only now said them)
+ns.On("TALENTS_CHANGED", Changed)
 -- (only the items we're waiting on: other addons load items all the time)
 ns.RegisterEvent("GET_ITEM_INFO_RECEIVED", function(itemId)
   if not (waitingIds and waitingIds[tonumber(itemId) or 0]) then return end

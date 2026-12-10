@@ -13,8 +13,9 @@
 --   group.byKey[guild key] = id (false if two group members claim the same key)
 -- Worked out again after a group or guild roster change, or when 5 s old.
 --
--- R.current / R.last[tag] = { item, tag, started, ends, open,
+-- R.current / R.last[tag] = { item, tag, started, ends, open, closing,
 --     rolls = { [id] = { roll, low, high, tier, at, again, name, key } }, n }
+--   closing: "Close rolls" was pressed; the roll closes at `ends`, 5 s later (R.StopSoon)
 --   tier: 1 main spec (/roll 100), 2 off spec (/roll 99), 3 any other range
 --   again: how many extra times they rolled (only the first roll counts)
 --   tag: which drop the roll is for (the award window passes one per drop, so
@@ -26,6 +27,8 @@
 -- FableHub users there get a popup with Main spec / Off spec / Pass buttons:
 --   o  "1^S^<rid>^<itemID>^<ms>^<os>^<endsAt>"   a roll started (endsAt: ns.Now() time)
 --      "1^E^<rid>"                               it ended early
+--      "1^C^<rid>^<endsAt>"                      closing early, at endsAt (from 1.0.2;
+--                                                older FableHubs ignore it and get E)
 --      "1^X^<rid>"                               it was cancelled
 --   (a roll that runs its whole length costs one message: popups end themselves)
 -- R.incoming = { from (guild key), rid, item, ms, os, endsAt, localEnds, own } the one
@@ -60,6 +63,9 @@
 --   spelling shared by two members is ignored), only their first roll counts,
 --   and nothing is collected after the roll closes.
 -- - One roll at a time: starting another closes the open one (announced as usual).
+-- - "Close rolls" (R.StopSoon) doesn't cut people off: it says "5 seconds left" in
+--   chat, shortens the popups (C) and closes 5 seconds later. With 5 seconds or
+--   less left already, or once it's closing, it does nothing more.
 --   A short cooldown between starts stops repeated clicks flooding the chat.
 -- - The closing message only names main or off spec rolls from people still in the group.
 --   With none it says "Nobody rolled." (no main or off spec rolls at all) or
@@ -77,6 +83,7 @@ R.MAX_ROLLS = 80                -- more than a 40-player raid can make; caps a f
 R.START_COOLDOWN = 3            -- seconds between starting rolls
 R.MAX_TIE_NAMES = 5             -- the closing message names this many tied players
 R.POPUP_LINGER = 5              -- seconds a finished roll's popup stays (fading at the end)
+R.CLOSE_WARN = 5                -- "Close rolls" closes the roll this many seconds later
 R.last = {}
 
 local gen = 0                   -- bumps on every start/stop/cancel so old timers do nothing
@@ -414,6 +421,24 @@ end)
 -- Starting and stopping
 ------------------------------------------------------------------------
 -- tag: which drop this roll is for (default: the item id)
+-- the open roll's timers, for roll generation `my`: the "5 seconds left" line
+-- (unless noWarn), closing after `seconds`, and a once-a-second tick so the
+-- countdown on screen moves (no full redraw)
+local function Arm(my, itemID, seconds, noWarn)
+  if seconds > 5 and not noWarn then
+    C_Timer.After(seconds - 5, function()
+      if gen == my and R.current and R.current.open then Say(("5 seconds left to roll for %s"):format(ItemLink(itemID))) end
+    end)
+  end
+  C_Timer.After(seconds, function() if gen == my then R.Stop() end end)
+  local function Tick()
+    if gen ~= my or not (R.current and R.current.open) then return end
+    ns.Fire("ROLLS_TICK")
+    C_Timer.After(1, Tick)
+  end
+  C_Timer.After(1, Tick)
+end
+
 function R.Start(itemID, seconds, tag)
   itemID = tonumber(itemID)
   if not itemID then return false, "No item to roll for." end
@@ -441,20 +466,35 @@ function R.Start(itemID, seconds, tag)
     R.ShowPopup({ own = true, from = ns.MyKey() or "?", rid = rid, item = itemID, ms = R.MS, os = R.OS,
                   endsAt = R.current.endsAt, localEnds = now + seconds })
   end
-  if seconds > 5 then
-    C_Timer.After(seconds - 5, function()
-      if gen == my and R.current and R.current.open then Say(("5 seconds left to roll for %s"):format(ItemLink(itemID))) end
-    end)
-  end
-  C_Timer.After(seconds, function() if gen == my then R.Stop() end end)
-  -- a once-a-second tick so the countdown on screen moves (no full redraw)
-  local function Tick()
-    if gen ~= my or not (R.current and R.current.open) then return end
-    ns.Fire("ROLLS_TICK")
-    C_Timer.After(1, Tick)
-  end
-  C_Timer.After(1, Tick)
+  Arm(my, itemID, seconds)
   ns.Fire("ROLLS_CHANGED")
+  return true
+end
+
+-- "Close rolls": close the open roll R.CLOSE_WARN seconds from now, with a
+-- "5 seconds left" line in chat and the popups shortened to match. false
+-- when there's no open roll, it's already closing, or it ends that soon anyway.
+function R.StopSoon()
+  local cur = R.current
+  if not cur or not cur.open or cur.closing then return false end
+  local now = GetTime()
+  if cur.ends - now <= R.CLOSE_WARN + 0.5 then return false end
+  gen = gen + 1
+  local my = gen
+  cur.closing = true
+  cur.ends = now + R.CLOSE_WARN
+  local endsAt = ns.Now() + R.CLOSE_WARN
+  Say(("%d seconds left to roll for %s"):format(R.CLOSE_WARN, ItemLink(cur.item)))
+  -- (cur.endsAt stays the time first announced: R.Stop sends E to the
+  -- popups of older FableHubs, which don't know C)
+  if cur.rid and ns.SendGroup and ns.Perms.CanEdit("loot") then
+    ns.SendGroup("o", ("1^C^%s^%d"):format(cur.rid, endsAt), R.CLOSE_WARN)
+  end
+  local inc = R.incoming
+  if inc and inc.own and inc.rid == cur.rid then inc.localEnds, inc.endsAt = cur.ends, endsAt end
+  Arm(my, cur.item, R.CLOSE_WARN, true)
+  ns.Fire("ROLLS_CHANGED")
+  ns.Fire("ROLL_POPUP")
   return true
 end
 
@@ -661,6 +701,20 @@ ns.GroupHandlers.o = function(who, payload, channel, raw)
     if not AllowStart(who) then return end
     -- (the buttons always roll our own MS / OS ranges, never ones from the message)
     R.ShowPopup({ from = who, rid = rid, item = item, ms = R.MS, os = R.OS, endsAt = endsAt, localEnds = GetTime() + left })
+  elseif kind == "C" then
+    -- closing early: only ever brings the end closer, once per popup
+    local rid, endsAt = payload:match("^1%^C%^(%w%w?%w?%w?)%^(%d+)$")
+    endsAt = tonumber(endsAt)
+    local inc = R.incoming
+    if not (rid and endsAt and inc and inc.from == who and inc.rid == rid) then return end
+    if inc.closing or inc.endedAt or endsAt >= (inc.endsAt or 0) then return end
+    local left = endsAt - ns.Now()
+    if left > 125 then return end
+    left = math.max(0, left)
+    inc.closing, inc.endsAt = true, endsAt
+    inc.localEnds = math.min(inc.localEnds, GetTime() + left)
+    C_Timer.After(left + 0.5, function() R.EndPopup(inc) end)
+    ns.Fire("ROLL_POPUP")
   elseif kind == "E" or kind == "X" then
     local rid = payload:match("^1%^[EX]%^(%w%w?%w?%w?)$")
     local inc = R.incoming

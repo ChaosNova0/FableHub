@@ -1,7 +1,8 @@
 -- Diagnostics: "/fhub bug" opens a report to copy into Discord, and
 -- "/fhub ping Name" tests whether addon whispers reach a guildmate (the route
 -- restricted guild bank tabs use). Built for checking things only the live game
--- can tell us: client build, how names arrive, fonts, recent errors.
+-- can tell us: client build, how names arrive, fonts, how our talents were
+-- read, recent errors.
 
 local _, ns = ...
 local Enc = ns.Encode
@@ -205,6 +206,9 @@ function D.Report()
   if P and P.TestMode() then add("Test officer mode: ON") end
   -- (Data/Talents.lua against the game, for your class: UI/TalentView.lua)
   add("Talent data: %s", ns.TalentView and ns.TalentView.CheckText() or "not loaded")
+  -- (how our own talents were read, and what we'd share: Features/Talents.lua)
+  local okT, talents = pcall(function() return ns.Talents and ns.Talents.Status() or "not loaded" end)
+  add("Talents: %s", okT and tostring(talents) or ("error: " .. tostring(talents)))
   add("")
 
   add("[Guild]")

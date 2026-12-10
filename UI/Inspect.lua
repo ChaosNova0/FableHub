@@ -61,7 +61,7 @@
 --             in combat only listens for Escape once combat ends). It keeps
 --             the character it was opened for; its title says "(passed on by
 --             a guildmate)" when that sheet came second-hand.
---             Our own character is drawn from the game (GetTalentInfo),
+--             Our own character is drawn from the game (Features/Talents.lua),
 --             exact; anyone else from Data/Talents.lua and their sheet's rank
 --             digits (TalentView.FromData), and only when the sheet's class
 --             is the one the game's guild roster gives them (or the roster
@@ -70,7 +70,8 @@
 --             drawn (that, a class the data doesn't have, data that doesn't
 --             match the game, or digits that don't fit it), or only a summary
 --             has arrived, it shows the points per tree instead.
---             Redraws while it shows (the roster, their sheet, our talents)
+--             Redraws while it shows (the roster, their sheet, our talents:
+--             CHARACTER_POINTS_CHANGED, or Talents.lua's TALENTS_CHANGED)
 --             leave the tree in place, so they never cancel a drag or a
 --             double-click; one that comes during a drag waits for it to end.
 --   Loot      loot they received (newest first, at most 30) and their spots
@@ -1274,11 +1275,15 @@ ns.On("SHEET_CHANGED", function(key)
   RefreshPop(key)
 end)
 -- our own talents changed: the Talents tab and the pop-out show them live
-ns.RegisterEvent("CHARACTER_POINTS_CHANGED", function()
+-- (TALENTS_CHANGED: Talents.lua, also when the game only now said them, so
+-- the Overview's points too)
+local function OwnTalentsChanged()
   local me = ns.MyKey()
-  if cur.key == me and cur.tab == "talents" then QueueRender() end
+  if cur.key == me and (cur.tab == "talents" or cur.tab == "overview") then QueueRender() end
   if popKey == me then RefreshPop(me) end
-end)
+end
+ns.RegisterEvent("CHARACTER_POINTS_CHANGED", OwnTalentsChanged)
+ns.On("TALENTS_CHANGED", OwnTalentsChanged)
 for _, ev in ipairs({ "ROSTER_CHANGED", "ALTS_CHANGED", "DATA_CHANGED" }) do
   ns.On(ev, function() QueueRender() end)
 end

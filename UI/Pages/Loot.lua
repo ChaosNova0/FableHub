@@ -133,14 +133,16 @@ local function BuildAward()
   local close = T.CloseButton(award, function() award:Hide() end)
   close:SetPoint("TOPRIGHT", -8, -8)
 
-  -- roll controls (top right): Start roll / Stop now / Cancel roll, and the countdown
+  -- roll controls (top right): Start roll (while rolling: Close rolls, which
+  -- warns and closes 5 seconds later, showing Closing... meanwhile), Cancel
+  -- roll (thrown away), and the countdown
   award.rollBtn = T.Button(award, "Start roll", 110, 22)
   award.rollBtn:SetPoint("TOPRIGHT", -36, -10)
   award.rollBtn:SetScript("OnClick", function()
     local idx = award.sel
     if not idx then return end
     local cur = Rolls.current
-    if cur and cur.open and cur.tag == Tag(idx) then Rolls.Stop() return end
+    if cur and cur.open and cur.tag == Tag(idx) then Rolls.StopSoon() return end -- ("Close rolls")
     local ok, err = Rolls.Start(award.drops[idx], nil, Tag(idx))
     if not ok and err then ns.Print(err) end
   end)
@@ -303,7 +305,7 @@ local function BuildAward()
     else
       self.rollText:SetText(UI.Dim(("/roll %d main spec, %d off spec, %ds"):format(Rolls.MS, Rolls.OS, Rolls.Length()), 0.6))
     end
-    self.rollBtn:SetText(rollingThis and "Stop now" or "Start roll")
+    self.rollBtn:SetText(rollingThis and (cur.closing and "Closing..." or "Close rolls") or "Start roll")
     self.rollBtn:SetSelected(rollingThis)
     self.cancelBtn:SetShown(roll ~= nil)
   end
