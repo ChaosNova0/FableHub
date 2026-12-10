@@ -492,6 +492,9 @@ local function Item(i)
     if button == "RightButton" then Search.MenuResult(self.index) else Search.OpenResult(self.index) end
   end)
   b:SetScript("OnEnter", function(self) if self.index then sel = self.index; Search.PaintSelection() end end)
+  -- (pressed here but let go somewhere else: no click, so back to typing,
+  -- once the click (if any) has had its turn)
+  b:SetScript("OnMouseUp", function() C_Timer.After(0, Search.Refocus) end)
   items[i] = b
   return b
 end
@@ -510,6 +513,12 @@ function Search.Close()
 end
 
 function Search.IsOpen() return drop and drop:IsShown() or false end
+
+-- the list is still showing but the box lost the keyboard (a press on the
+-- list that didn't open anything): give the keyboard back to the box
+function Search.Refocus()
+  if box and Search.IsOpen() and not box:HasFocus() then box:SetFocus() end
+end
 
 -- show these results (from Search.Query) under the box
 local function ShowResults(groups, q)
@@ -684,8 +693,16 @@ function Search.CreateBox(parent, width)
     Search.PaintSelection()
   end)
   -- the box lost the keyboard some other way (a loading screen, another
-  -- box): close the list and its click-catcher so no click is eaten later
-  box:HookScript("OnEditFocusLost", function() Search.Close() end)
+  -- box): close the list and its click-catcher so no click is eaten later.
+  -- Pressing the mouse on a result also takes the keyboard from the box
+  -- (the game does that on the press, before the click), so the list stays
+  -- open while the mouse is over it: the click then opens the result.
+  box:HookScript("OnEditFocusLost", function()
+    if drop and drop:IsShown() and UI.IsMouseOver(drop) then return end
+    Search.Close()
+  end)
+  -- (a click on the list's headings or gaps: back to typing in the box)
+  drop:SetScript("OnMouseUp", function() Search.Refocus() end)
   -- back in the box with something typed: show its results again
   box:HookScript("OnEditFocusGained", function(self)
     if CharCount(Normalise(self:GetText())) >= Search.MIN_CHARS then Search.Run(self:GetText(), true) end
