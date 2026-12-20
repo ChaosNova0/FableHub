@@ -1,4 +1,4 @@
-# FableHub 1.0.2
+# FableHub 1.0.3
 
 Guild roster and profession tracker for WoW: Forever.
 

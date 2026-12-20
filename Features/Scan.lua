@@ -1,6 +1,14 @@
 -- Scan: reads your own character (class, level, professions, known recipes).
 -- Skill levels are read any time; the recipe list can only be read while a
 -- profession window is open, so open each profession once to share recipes.
+-- An open window only counts if it's one of our own professions at our own
+-- skill level: looking at someone else's (a link in chat, a guild member's)
+-- must never add their profession, skill or recipes to our record. Records
+-- from before 1.0.3 could have picked one up that way (marked fromWindow);
+-- those are dropped like any profession we no longer have, even on a
+-- character with no professions. While any profession window is open, the
+-- game's per-profession lookup may answer for that window, so only the
+-- profession slots are read then, and nothing is dropped until it closes.
 -- Talents (the spec and points per tree in the record) come from
 -- Features/Talents.lua (ns.Talents), which loads after this file. While the
 -- game hasn't said our talents yet, the spec we had and the raid buffs we
@@ -55,7 +63,18 @@ end
 ------------------------------------------------------------------------
 -- Profession skill levels
 ------------------------------------------------------------------------
-local function CollectProfessions()
+-- Is a profession window open (ours or anyone's)? While one is, the game's
+-- per-profession lookup below can answer with that window's profession, so
+-- only the profession slots are read, and nothing is dropped.
+local windowShown = false
+local function WindowOpen()
+  return windowShown and C_TradeSkillUI and SafeCall(C_TradeSkillUI.IsTradeSkillReady) and true or false
+end
+ns.RegisterEvent("TRADE_SKILL_SHOW", function() windowShown = true end)
+ns.RegisterEvent("TRADE_SKILL_CLOSE", function() windowShown = false end)
+
+-- slotsOnly: just the profession slots (see WindowOpen)
+local function CollectProfessions(slotsOnly)
   local found = {} -- [skillLine] = { name, rank, max }
 
   -- standard profession slots (primary x2, plus secondary ones)
@@ -71,7 +90,7 @@ local function CollectProfessions()
   end
 
   -- anything the slots miss (e.g. First Aid, a secondary profession on Forever)
-  if C_TradeSkillUI and C_TradeSkillUI.GetAllProfessionTradeSkillLines then
+  if not slotsOnly and C_TradeSkillUI and C_TradeSkillUI.GetAllProfessionTradeSkillLines then
     local lines = SafeCall(C_TradeSkillUI.GetAllProfessionTradeSkillLines) or {}
     for _, skillLine in ipairs(lines) do
       if not found[skillLine] then
@@ -95,7 +114,9 @@ local missingSince = {}
 local MISSING_GRACE = 30 -- seconds a profession must stay missing before we drop it
 
 local function ScanSkills(rec, allowRemove)
-  local found = CollectProfessions()
+  local windowOpen = WindowOpen()
+  local found = CollectProfessions(windowOpen)
+  if windowOpen then allowRemove = false end -- (the slots alone may miss some; check again once it's closed)
   local changed = false
   rec.profs = rec.profs or {}
   rec.stash = rec.stash or {} -- recipes of professions we dropped, in case they come back
@@ -107,22 +128,35 @@ local function ScanSkills(rec, allowRemove)
       rec.profs[skillLine] = { name = p.name, rank = p.rank, max = p.max, recipes = saved or {} }
       rec.stash[skillLine] = nil
       changed = true
-    elseif cur.rank ~= p.rank or cur.max ~= p.max or cur.name ~= p.name then
-      cur.rank, cur.max, cur.name = p.rank, p.max, p.name
-      changed = true
+    else
+      if cur.fromWindow then
+        -- learnt for real since an older version took it from someone else's
+        -- window: the recipes were theirs, ours come when we open it
+        cur.fromWindow, cur.recipes, cur.scanned = nil, {}, nil
+        changed = true
+      end
+      if cur.rank ~= p.rank or cur.max ~= p.max or cur.name ~= p.name then
+        cur.rank, cur.max, cur.name = p.rank, p.max, p.name
+        changed = true
+      end
     end
   end
-  -- drop professions you've unlearned, but only after they've stayed gone a while
-  if allowRemove and next(found) ~= nil then
+  -- drop professions you've unlearned, but only after they've stayed gone a
+  -- while (and only when the game reports some: during a loading screen it can
+  -- report none). One taken from someone else's window was never in the
+  -- game's list, so it goes even when the list is empty.
+  if allowRemove then
     local now = GetTime()
     local recheck = false
+    local anyFound = next(found) ~= nil
     for skillLine, prof in pairs(rec.profs) do
-      if not found[skillLine] and not prof.fromWindow then
+      if not found[skillLine] and (anyFound or prof.fromWindow) then
         if not missingSince[skillLine] then
           missingSince[skillLine] = now
           recheck = true
         elseif now - missingSince[skillLine] >= MISSING_GRACE then
-          if prof.recipes and next(prof.recipes) then rec.stash[skillLine] = prof.recipes end
+          -- (one picked up from someone else's window: its recipes were never ours)
+          if prof.recipes and next(prof.recipes) and not prof.fromWindow then rec.stash[skillLine] = prof.recipes end
           rec.profs[skillLine] = nil
           missingSince[skillLine] = nil
           changed = true
@@ -150,6 +184,7 @@ local function ProfessionWindowIsOurs()
   if not T or not T.IsTradeSkillReady or not SafeCall(T.IsTradeSkillReady) then return false end
   if SafeCall(T.IsTradeSkillLinked) then return false end
   if SafeCall(T.IsTradeSkillGuild) then return false end
+  if SafeCall(T.IsTradeSkillGuildMember) then return false end -- (not on every client)
   if SafeCall(T.IsNPCCrafting) then return false end
   if SafeCall(T.IsRuneforging) then return false end
   return true
@@ -187,6 +222,24 @@ function ns.ScanRecipes()
   local skillLine = base.professionID
   if base.parentProfessionID and base.parentProfessionID > 0 then skillLine = base.parentProfessionID end
   if not skillLine or skillLine == 0 then return end
+  -- only one of our own professions, at our own skill level: anything else is
+  -- someone else's window the checks above missed (a skill-up the game hasn't
+  -- shown everywhere yet just waits for the next update). With a window open,
+  -- only the profession slots are trusted (see WindowOpen), or a profession
+  -- we already had from a reading with no window open.
+  local mine = CollectProfessions(true)[skillLine]
+  if not mine then
+    local cur = ns.MyRecord().profs[skillLine]
+    if cur and not cur.fromWindow then mine = { name = cur.name, rank = cur.rank, max = cur.max } end
+  end
+  if not mine then
+    ns.Debug(("recipes: window for %s (%s) isn't one of our professions, skipped"):format(tostring(base.professionName), tostring(skillLine)))
+    return
+  end
+  if base.skillLevel and base.skillLevel > 0 and base.skillLevel ~= mine.rank then
+    ns.Debug(("recipes: %s window says skill %s, ours is %s, skipped"):format(tostring(mine.name), tostring(base.skillLevel), tostring(mine.rank)))
+    return
+  end
 
   local ids = SafeCall(T.GetAllRecipeIDs) or {}
   local learned = {}
@@ -210,14 +263,14 @@ function ns.ScanRecipes()
   local p = rec.profs[skillLine]
   local changed = false
   if not p then
-    -- profession not listed in the normal slots; trust the open window
-    p = { name = base.professionName or "?", rank = base.skillLevel or 0, max = base.maxSkillLevel or 0,
-          recipes = {}, fromWindow = true }
+    -- (the skill scan hasn't added it yet)
+    p = { name = mine.name, rank = mine.rank, max = mine.max, recipes = {} }
     rec.profs[skillLine] = p
     changed = true
   end
-  if base.skillLevel and base.skillLevel > 0 and p.rank ~= base.skillLevel then
-    p.rank, p.max = base.skillLevel, base.maxSkillLevel or p.max
+  if p.fromWindow then p.fromWindow = nil; changed = true end -- (it is ours after all)
+  if p.rank ~= mine.rank or p.max ~= mine.max then
+    p.rank, p.max = mine.rank, mine.max
     changed = true
   end
   if next(learned) ~= nil and not SetsEqual(p.recipes or {}, learned) then
